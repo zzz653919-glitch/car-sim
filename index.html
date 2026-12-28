@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>Long Road — Driving Simulator</title>
+<title>Neon Sprawl — City Driving Simulator</title>
 <meta name="theme-color" content="#0b0d11">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
@@ -13,8 +13,8 @@
 <div id="fatal" class="fatal" hidden></div>
 
 <section data-screen="menu" class="menu">
-  <h1>Long Road</h1>
-  <p>Driving simulator</p>
+  <h1>Neon Sprawl</h1>
+  <p>City driving simulator</p>
   <nav>
     <button id="start" class="primary">Start Driving</button>
     <button data-go="garage">Garage</button>
@@ -22,7 +22,8 @@
     <button data-go="stats">Statistics</button>
     <button data-go="settings">Settings</button>
   </nav>
-  <small class="keys">W/S accelerate, brake · A/D steer · Space handbrake · C camera · L lights · Esc pause</small>
+  <small class="keys">W/S accelerate, brake · A/D steer · Space handbrake · R reverse · C camera · L lights · Esc pause</small>
+  <small id="seed-label" class="seed"></small>
 </section>
 
 <section data-screen="garage" class="garage" hidden>
@@ -67,9 +68,11 @@
     <div><span>Time</span><b id="hud-time">00:00</b></div>
   </div>
   <div class="hud-buttons">
+    <button id="reverse-button" aria-label="Toggle reverse">R</button>
     <button id="camera-button" aria-label="Change camera">Camera</button>
     <button id="pause-button" aria-label="Pause">Pause</button>
   </div>
+  <div class="map"><canvas id="minimap" width="180" height="180" aria-label="Street map"></canvas><span id="district"></span></div>
   <div id="toast" hidden></div>
   <canvas id="cluster" aria-label="Instrument cluster"></canvas>
   <div class="touch">

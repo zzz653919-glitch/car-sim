@@ -110,10 +110,11 @@ export class Dashboard {
     g.fillStyle = '#fff'; g.font = `700 38px ${FONT}`;
     g.fillText(String(Math.round(kmh)), 380, 209);
     g.fillStyle = '#7fd4ff'; g.font = `700 14px ${FONT}`;
-    g.fillText(car.v < 0.1 ? 'N' : `D${car.gear}`, 380, 238);
+    const gear = car.reverse ? 'R' : car.v < 0.1 ? 'N' : `D${car.gear}`;
+    g.fillText(gear, 380, 238);
     g.fillStyle = '#aab4c2'; g.font = `600 12px ${FONT}`;
     g.fillText(`TRIP ${formatDistance(car.distance)}`, 380, 276);
     g.fillStyle = '#7fd4ff'; g.font = `700 20px ${FONT}`;
-    g.fillText(car.v < 0.1 ? 'N' : `D${car.gear}`, 137, 232);
+    g.fillText(gear, 137, 232);
   }
 }

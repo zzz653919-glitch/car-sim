@@ -1,7 +1,7 @@
 import { cross, sub, normalize } from './math.js';
 
 /** Material kinds understood by the shader. */
-export const K = { PLAIN: 0, PAINT: 1, GLASS: 2, HEAD: 3, TAIL: 4, ASPHALT: 5, GRASS: 6, WINDOW: 7, LAMP: 8 };
+export const K = { PLAIN: 0, PAINT: 1, GLASS: 2, HEAD: 3, TAIL: 4, ASPHALT: 5, GRASS: 6, WINDOW: 7, LAMP: 8, FACADE: 9, NEON: 10, BILLBOARD: 11, HOLO: 12, SHOP: 13, SMOKE: 14, PAVEMENT: 15 };
 const STRIDE = 12; // pos3 normal3 color3 rough metal kind
 
 export class Mesh {

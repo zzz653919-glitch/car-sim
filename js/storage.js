@@ -2,7 +2,7 @@
 const HISTORY = 'roadsim.history.v1', DRAFT = 'roadsim.draft.v1', SETTINGS = 'roadsim.settings.v1';
 export const MIN_DISTANCE = 10; // metres: shorter drives are not recorded
 
-export const DEFAULTS = { time: 'day', traffic: 'medium', quality: 'high', sound: true, laneAssist: true, headlights: 'auto', camera: 0, paint: 0 };
+export const DEFAULTS = { time: 'night', weather: 'rain', seed: 'neon', traffic: 'medium', quality: 'high', sound: true, laneAssist: true, headlights: 'auto', camera: 0, paint: 0 };
 
 const valid = (r) => r && typeof r.id === 'string' && ['start', 'end', 'distance', 'maxSpeed', 'avgSpeed', 'duration'].every((k) => Number.isFinite(r[k]));
 
@@ -37,7 +37,11 @@ export function createStore(backend) {
     clearDraft: () => drop(DRAFT),
     /** A drive cut short by a refresh or closed tab is committed on next load. */
     recoverDraft() { const d = read(DRAFT, null); drop(DRAFT); return valid(d) ? add(d) : false; },
-    settings: () => ({ ...DEFAULTS, ...read(SETTINGS, {}) }),
+    settings: () => {
+      const s = { ...DEFAULTS, ...read(SETTINGS, {}) };
+      if (s.time === 'day') s.time = DEFAULTS.time; // saved by the earlier version
+      return s;
+    },
     saveSettings: (s) => write(SETTINGS, s),
   };
 }

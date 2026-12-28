@@ -52,7 +52,8 @@ export function renderStats(store) {
 }
 
 const OPTIONS = [
-  ['time', 'Time of day', [['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]],
+  ['time', 'Time of day', [['night', 'Night'], ['sunset', 'Sunset'], ['sunrise', 'Sunrise'], ['auto', 'Cycle']]],
+  ['weather', 'Weather', [['clear', 'Clear'], ['rain', 'Rain'], ['storm', 'Heavy rain'], ['fog', 'Fog'], ['auto', 'Cycle']]],
   ['traffic', 'Traffic', [['off', 'None'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy']]],
   ['quality', 'Graphics quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]],
   ['headlights', 'Headlights (L)', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]],
@@ -61,7 +62,13 @@ const OPTIONS = [
 ];
 
 export function renderSettings(settings, change) {
-  $('settings-body').replaceChildren(...OPTIONS.map(([key, label, values]) => el('div', { className: 'setting' },
+  const seed = el('input', { id: 'seed-input', value: settings.seed, maxLength: 24, ariaLabel: 'City seed' });
+  const apply = (value) => { change('seed', value.trim() || 'neon'); renderSettings(settings, change); };
+  const seedRow = el('form', { className: 'setting', onsubmit: (e) => { e.preventDefault(); apply(seed.value); } },
+    el('span', { textContent: 'City seed (same seed, same city)' }),
+    el('div', { className: 'segmented' }, seed, el('button', { type: 'submit', textContent: 'Build' }),
+      el('button', { type: 'button', textContent: 'Random', onclick: () => apply(Math.random().toString(36).slice(2, 8)) })));
+  $('settings-body').replaceChildren(seedRow, ...OPTIONS.map(([key, label, values]) => el('div', { className: 'setting' },
     el('span', { textContent: label }),
     el('div', { className: 'segmented' }, ...values.map(([value, text]) => el('button', {
       textContent: text, className: settings[key] === value ? 'active' : '',

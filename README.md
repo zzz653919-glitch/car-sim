@@ -1,31 +1,30 @@
-# Long Road: driving simulator
+# Neon Sprawl: city driving simulator
 
-A 3D driving simulator in plain JavaScript and WebGL2. No dependencies, no build step.
+An endless, seeded cyberpunk city in plain JavaScript and WebGL2. No dependencies, no build step.
 
 ## Run
     npm start            # then open http://localhost:3000
-    npm test             # physics, traffic and history tests (Node 20+)
+    npm test             # city, physics, traffic and history tests (Node 20+)
 Opening index.html straight from disk does not work: browsers block ES modules on file://.
 
 ## Deploy to Vercel
-Either run `npx vercel` in this folder, or push it to a Git repository and import it in Vercel
-(framework preset "Other", no build command).
+Run `npx vercel` in this folder, or import the Git repository (framework "Other", no build command).
 
 ## Controls
-W / Up accelerate · S / Down brake · A, D / arrows steer · Space handbrake · C camera · L headlights · Esc / P pause.
-On touch screens, on-screen pedals and steering buttons appear.
+W/S accelerate, brake · A/D steer · Space handbrake · R reverse (when stopped) · C third person / cockpit · L headlights · Esc/P pause.
 
-## Layout
-- js/physics.js: engine, 6-speed automatic, drag, brakes, steering, suspension, distance
-- js/traffic.js: car following (Intelligent Driver Model), lane changes, contact
-- js/renderer.js: WebGL2 lighting, shadows, reflections, fog, headlights
-- js/models.js, world.js, geometry.js: procedural vehicles and endless road
-- js/dashboard.js: instrument cluster
-- js/storage.js, ui.js: history, statistics, settings, garage
+## How the city works
+- A grid of 160 m blocks, bent by a smooth warp so streets curve. Everything derives from the seed.
+- Some side-street segments are removed to make T-junctions and longer blocks, never a dead end.
+- Every 8th avenue one way becomes a flyover (+9 m), and the other way a tunnel (-7 m).
+- One chunk per block is streamed around the car; instance buffers are pooled and reused.
+- js/city.js (layout, roads), cityMesh.js (chunks), traffic.js, renderer.js, environment.js, ads.js, minimap.js.
 
-## Notes and limits
-- History is stored in this browser's localStorage. Drives under 10 m are not saved.
-- A drive interrupted by a refresh or closed tab is saved on the next visit.
-- "Steering assist" (Settings) eases the car along road curves when you are not steering.
-- Models and textures are generated in code, so the look is clean rather than photorealistic.
-- There is no reverse gear. Fuel and engine temperature are visual simulations.
+## Performance
+Settings > Graphics quality. High: 9x9 chunks, bloom, reflections, 4x anti-aliasing.
+Medium: 7x7, lighter. Low: 5x5, no reflections or bloom.
+
+## Limits
+- Models, windows and advertisements are generated in code, so the look is stylised.
+- Curves are gentle; the street network is grid-based. There are no pedestrians.
+- History lives in this browser's localStorage. Drives under 10 m are not saved.

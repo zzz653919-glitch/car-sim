@@ -175,3 +175,37 @@ export function vehicleModel(kind) {
     wheels: axles.flatMap(([z, f]) => [[-1.08, z, f], [1.08, z, f]]),
   };
 }
+
+/** First-person interior: hood, cowl, pillars, roof edge. Same local space as the cars. */
+export function cockpitMesh() {
+  const mesh = new Mesh();
+  const DASH = { c: [0.022, 0.024, 0.03], r: 0.75 }, SOFT = { c: [0.05, 0.052, 0.06], r: 0.55 };
+  const GLOW = { c: [0.05, 0.85, 1], r: 0.4, k: K.NEON };
+  mesh.quad([-0.9, 0.93, -0.75], [0.9, 0.93, -0.75], [0.68, 0.76, -2.3], [-0.68, 0.76, -2.3], PAINT); // hood
+  mesh.quad([-0.3, 0.945, -0.8], [0.3, 0.945, -0.8], [0.22, 0.78, -2.28], [-0.22, 0.78, -2.28], PAINT);
+  mesh.box(0, 0.93, -0.62, 1.84, 0.12, 0.34, DASH);
+  mesh.box(0, 0.7, -0.45, 1.84, 0.4, 0.12, DASH);
+  mesh.box(0, 0.992, -0.5, 1.6, 0.008, 0.012, GLOW);
+  mesh.box(-0.36, 1.015, -0.6, 0.42, 0.06, 0.16, SOFT); // binnacle hood
+  for (const x of [-1, 1]) {
+    mesh.quad([x * 0.93, 0.95, -0.72], [x * 0.85, 0.95, -0.72], [x * 0.68, 1.62, 0.05], [x * 0.76, 1.62, 0.05], DASH); // A pillar
+    mesh.box(x * 0.93, 0.7, 0.3, 0.06, 0.52, 2.1, DASH); // door
+  }
+  mesh.box(0, 1.66, 0.22, 1.6, 0.07, 0.36, DASH); // roof header
+  mesh.box(0.02, 1.53, 0.0, 0.26, 0.08, 0.04, SOFT); // mirror
+  return mesh;
+}
+
+export function steeringWheelMesh() {
+  const mesh = new Mesh(), m = { c: [0.015, 0.015, 0.018], r: 0.5 }, seg = 28;
+  const P = (a, r, z) => [Math.sin(a) * r, Math.cos(a) * r, z];
+  for (let i = 0; i < seg; i++) {
+    const a = (i / seg) * Math.PI * 2, b = ((i + 1) / seg) * Math.PI * 2;
+    mesh.quad(P(a, 0.19, 0.012), P(b, 0.19, 0.012), P(b, 0.155, 0.012), P(a, 0.155, 0.012), m);
+    mesh.quad(P(a, 0.19, -0.02), P(b, 0.19, -0.02), P(b, 0.19, 0.012), P(a, 0.19, 0.012), m);
+  }
+  mesh.box(0, 0, 0, 0.34, 0.035, 0.02, m);
+  mesh.box(0, -0.085, 0, 0.035, 0.17, 0.02, m);
+  mesh.box(0, 0, 0.012, 0.1, 0.075, 0.012, m);
+  return mesh;
+}

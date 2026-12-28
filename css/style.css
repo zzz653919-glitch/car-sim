@@ -93,3 +93,12 @@ button.danger { border-color: #a4453a; color: #ff9b8e; }
   .trip div:first-child { display: none; }
   .hud-buttons button { padding: 8px 9px; font-size: 13px; }
 }
+
+.seed { color: #6d7890; margin-top: 10px; }
+.menu h1 { text-shadow: 0 0 24px rgba(255,46,136,.7); }
+input { font: inherit; color: inherit; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16); border-radius: 10px; padding: 7px 12px; width: 140px; user-select: text; -webkit-user-select: text; }
+.segmented { flex-wrap: wrap; }
+.map { position: fixed; right: 12px; top: 64px; text-align: center; pointer-events: none; }
+.map canvas { width: 150px; height: 150px; border-radius: 50%; background: rgba(8,8,18,.75); border: 1px solid rgba(25,230,255,.45); display: block; }
+.map span { display: inline-block; margin-top: 4px; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; background: rgba(8,10,14,.7); padding: 2px 10px; border-radius: 10px; }
+@media (max-width: 700px), (max-height: 520px) { .map canvas { width: 96px; height: 96px; } .map { top: 58px; } }
