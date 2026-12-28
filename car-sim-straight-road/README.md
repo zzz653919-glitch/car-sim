@@ -1,0 +1,30 @@
+# Neon Sprawl: city driving simulator
+
+A driving and distance-record simulator on one endless, seeded, straight cyberpunk street. Plain JavaScript and WebGL2.
+
+## Run
+    npm start            # then open http://localhost:3000
+    npm test             # city, physics, traffic and history tests (Node 20+)
+Opening index.html straight from disk does not work: browsers block ES modules on file://.
+
+## Deploy to Vercel
+Run `npx vercel` in this folder, or import the Git repository (framework "Other", no build command).
+
+## Controls
+W/S accelerate, brake · A/D steer · Space handbrake · R reverse (when stopped) · C third person / cockpit · L headlights · Esc/P pause.
+
+## How the road works
+Six lanes, one direction, no junctions. 160 m segments are built ahead and removed behind.
+
+## Performance
+Settings > Graphics quality. High: 9x9 chunks, bloom, reflections, 4x anti-aliasing.
+Medium: 7x7, lighter. Low: 5x5, no reflections or bloom.
+
+## Limits
+- Models and advertisements are generated in code. There are no pedestrians.
+- History lives in this browser's localStorage. Drives under 10 m are not saved.
+
+## PBR materials
+Nine material layers, each with base colour, normal, roughness, metalness and AO maps (generated in js/materials.js).
+To use real textures, add `textures/<set>/{basecolor,normal,roughness,metalness,ao}.jpg` (OpenGL-style normals, equal square power-of-two size)
+and list the set in `textures/manifest.json`, e.g. `["asphalt"]`. A set missing any map is rejected and the generated one stays.
