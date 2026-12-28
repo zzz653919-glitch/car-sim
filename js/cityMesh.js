@@ -1,7 +1,7 @@
 // Builds one city chunk: a road mesh plus instance lists. Chunk (i, j) owns node (i, j),
 // the roads leading east and north from it, and the block to its north-east.
 import { Mesh, K } from './geometry.js';
-import { B, LANE, halfOf, lanesOf, hash, isSpecial } from './city.js';
+import { B, LANE, halfOf, lanesOf, hash } from './city.js';
 import { rng } from './math.js';
 
 export const INSTANCE_FLOATS = 20;
@@ -55,21 +55,14 @@ export function buildChunk(city, ci, cj) {
     const start = k * B + (a.junction ? halfOf(k) : 0), end = (k + 1) * B - (b.junction ? halfOf(k + 1) : 0);
     strip(axis, line, start, end, -w, w, 0.02, ASPHALT);
     const m0 = start + (a.junction ? 5 : 0), m1 = end - (b.junction ? 5 : 0);
-    for (const d of [-0.18, 0.18]) strip(axis, line, m0, m1, d - 0.07, d + 0.07, 0.035, AMBER);
+    for (let l = -2; l <= 2; l++) for (let p = Math.ceil(m0 / 10) * 10; p + 4 < m1; p += 10) strip(axis, line, p, p + 4, l * LANE - 0.06, l * LANE + 0.06, 0.035, WHITE);
     for (const side of [-1, 1]) {
       strip(axis, line, m0, m1, side * (w - 0.5) - 0.07, side * (w - 0.5) + 0.07, 0.035, WHITE);
-      for (let l = 1; l < lanes; l++) for (let p = Math.ceil(m0 / 10) * 10; p + 4 < m1; p += 10) strip(axis, line, p, p + 4, side * l * LANE - 0.06, side * l * LANE + 0.06, 0.035, WHITE);
-      for (const [n, at, dir] of [[a, start, 1], [b, end, -1]]) {
-        if (!n.junction) continue;
-        for (let q = -w + 0.9; q < w - 0.8; q += 1.3) strip(axis, line, at + (dir > 0 ? 0.6 : -3.2), at + (dir > 0 ? 3.2 : -0.6), q, q + 0.6, 0.035, WHITE); // zebra
-        const stopSide = axis === 'u' ? dir : -dir; // the approach lanes keep to the right
-        strip(axis, line, at + (dir > 0 ? 3.9 : -4.3), at + (dir > 0 ? 4.3 : -3.9), Math.min(0, stopSide * (w - 0.5)), Math.max(0, stopSide * (w - 0.5)), 0.035, WHITE);
-      }
     }
     // Lamps, barriers, supports and tunnel shell every 16 m.
     const c = line * B, yaw = axis === 'u' ? 0 : Math.PI / 2;
     const pos = (p, q) => (axis === 'u' ? [p, c + q] : [c + q, p]);
-    const lampColor = lanes === 3 ? CYAN : lanes === 2 ? PINK : ORANGE;
+    const lampColor = lanes === 3 && k % 2 === 0 ? CYAN : PINK;
     for (let p = start + 8, n = 0; p < end - 2; p += 16, n++) {
       const h = city.height(axis, line, p);
       for (const side of [-1, 1]) {
@@ -79,40 +72,12 @@ export function buildChunk(city, ci, cj) {
           minor(au, av, h + 7.4, 1.4, 0.18, 0.5, lampColor, K.NEON, lampColor, yaw + Math.PI / 2);
         }
       }
-      if (isSpecial(line) && Math.abs(h) > 0.15) {
-        const prev = city.height(axis, line, p - 8), next = city.height(axis, line, p + 8), mid = (prev + next) / 2;
-        for (const side of [-1, 1]) {
-          const [u, v] = pos(p, side * (w + 0.35));
-          if (h > 0) { // deck: barrier with a light strip
-            major(u, v, mid - 1.1, 16.4, 2.1, 0.6, [0.1, 0.11, 0.14], K.PLAIN, [0, 0, 0], yaw);
-            minor(u, v, mid + 1.02, 16.4, 0.12, 0.7, CYAN, K.NEON, CYAN, yaw);
-          } else { // trench or tunnel wall
-            major(u, v, h - 0.2, 16.4, -h + 0.9, 0.6, [0.07, 0.075, 0.09], K.PLAIN, [0, 0, 0], yaw);
-            const [iu, iv] = pos(p, side * (w + 0.02));
-            minor(iu, iv, h + 2.2, 15, 0.18, 0.08, side > 0 ? PINK : CYAN, K.NEON, side > 0 ? PINK : CYAN, yaw);
-          }
-        }
-        if (h > 0.15) {
-          const [u, v] = pos(p, 0);
-          major(u, v, mid - 1.1, 16.4, 1, 2 * w, [0.09, 0.095, 0.11], K.PLAIN, [0, 0, 0], yaw);
-          if (h > 3 && n % 2 === 0) for (const side of [-1, 1]) { const [su, sv] = pos(p, side * (w - 1)); if (Math.abs(p - Math.round(p / B) * B) > 16) major(su, sv, 0, 1.3, h - 1, 1.3, [0.1, 0.1, 0.12], K.PLAIN, [0, 0, 0], yaw); }
-        } else if (h < -5.8) { // covered: ceiling lights and a lid at street level
-          const [u, v] = pos(p, 0);
-          major(u, v, -0.7, 16.4, 0.65, 2 * w + 1.4, [0.05, 0.055, 0.07], K.PLAIN, [0, 0, 0], yaw);
-          minor(u, v, -0.8, 5, 0.1, 0.7, n % 2 ? CYAN : VIOLET, K.NEON, n % 2 ? CYAN : VIOLET, yaw);
-        }
-      }
-    }
-    // Ground under a flyover.
-    if (isSpecial(line) && city.height(axis, line, (start + end) / 2) > 1) {
-      const rect = (p, q) => { const [u, v] = pos(p, q); return P(u, v, -0.03); };
-      for (let p = k * B; p < (k + 1) * B - 1; p += 16) road.quad(rect(p, -w), rect(p, w), rect(p + 16, w), rect(p + 16, -w), PAVE);
     }
   }
 
   /** Overhead structures that make a district recognisable from the driver's seat. */
   function streetFeatures(axis, line, k) {
-    if (!city.hasEdge(axis, line, k) || isSpecial(line)) return;
+    if (!city.hasEdge(axis, line, k)) return;
     const district = city.district(ci, cj), w = halfOf(line), c = line * B, yaw = axis === 'u' ? Math.PI / 2 : 0;
     const across = yaw + Math.PI / 2; // long side spanning the street
     const pos = (p, q) => (axis === 'u' ? [p, c + q] : [c + q, p]);
@@ -139,20 +104,7 @@ export function buildChunk(city, ci, cj) {
     }
   }
 
-  // Intersection
-  const n = city.node(ci, cj), wx = halfOf(ci), wz = halfOf(cj), cu = ci * B, cv = cj * B;
-  if (n.junction) {
-    const quad = (u0, v0, u1, v1, y, mat) => {
-      const vs = [[u0, v0], [u1, v0], [u1, v1], [u0, v0], [u1, v1], [u0, v1]];
-      for (const [u, v] of vs) road.vertex(P(u, v, y), mat.k === K.ASPHALT ? [8, 1, 3] : [0, 1, 0], mat);
-    };
-    quad(cu - wx, cv - wz, cu + wx, cv + wz, 0.02, ASPHALT);
-    if (!n.n) quad(cu - wx, cv + wz - 0.5, cu + wx, cv + wz, 0.06, CONCRETE);
-    if (!n.s) quad(cu - wx, cv - wz, cu + wx, cv - wz + 0.5, 0.06, CONCRETE);
-    if (!n.e) quad(cu + wx - 0.5, cv - wz, cu + wx, cv + wz, 0.06, CONCRETE);
-    if (!n.w) quad(cu - wx, cv - wz, cu - wx + 0.5, cv + wz, 0.06, CONCRETE);
-    if (n.arms > 2) for (const [du, dv] of [[1, 1], [-1, -1], [1, -1], [-1, 1]]) put(lists.poles, cu + du * (wx + 1), cv + dv * (wz + 1), 0, 0.28, 5, 0.28, [0.07, 0.07, 0.08]);
-  }
+  const wx = halfOf(), wz = 1, cu = ci * B, cv = cj * B;
   segment('u', cj, ci);
   segment('v', ci, cj);
   for (const [axis, line, k] of [['u', cj, ci], ['v', ci, cj]]) streetFeatures(axis, line, k);

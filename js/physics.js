@@ -1,5 +1,6 @@
 // Player vehicle: engine, gearbox, drag, brakes, steering and body suspension.
 import { clamp, damp } from './math.js';
+import { LANE, laneCenter, LANES } from './city.js';
 
 export const SPEC = {
   mass: 1550, wheelR: 0.34, wheelbase: 2.8, finalDrive: 3.7, gears: [3.6, 2.15, 1.48, 1.12, 0.9, 0.74],
@@ -84,17 +85,15 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function followRoad(car, city, steer, assist, dt) {
   const [u, v] = city.unwarp(car.x, car.z);
   const road = city.constrain(u, v, car.y, 1.05);
-  // Heading of the road under the car, in whichever direction the car is already facing.
-  let along = road.axis === 'u' ? city.headingOf(1, 0, road.u, road.v) : city.headingOf(0, 1, road.u, road.v);
-  if (Math.abs(wrap(along - car.heading)) > Math.PI / 2) along += Math.PI;
-  const delta = wrap(along - car.heading);
+  car.heading = clamp(wrap(car.heading), -0.35, 0.35); // the street only goes forward
   if (road.hit) {
     [car.x, car.z] = city.warp(road.u, road.v);
     car.scraping = true;
-    car.heading += delta * (1 - Math.exp(-7 * dt));
+    car.heading *= Math.exp(-7 * dt);
     car.v = Math.max(0, car.v - (1 + car.v * 0.25) * dt);
-  } else if (assist && !steer && car.v > 1 && Math.abs(delta) < 0.3) {
-    car.heading += delta * (1 - Math.exp(-1.3 * dt));
+  } else if (assist && !steer && car.v > 1 && !car.reverse) { // hold the nearest lane centre
+    const center = clamp((Math.floor(u / LANE) + 0.5) * LANE, laneCenter(0), laneCenter(LANES - 1));
+    car.heading += (Math.atan((center - road.u) / 20) - car.heading) * (1 - Math.exp(-2 * dt));
   }
   const ahead = city.height(road.axis, road.line, (road.axis === 'u' ? road.u : road.v) + 1);
   const rise = ahead - road.y, facing = road.axis === 'u' ? Math.sin(car.heading) : Math.cos(car.heading);

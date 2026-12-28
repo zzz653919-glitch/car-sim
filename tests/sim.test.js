@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCar, stepCar } from '../js/physics.js';
-import { createTraffic, stepTraffic, resolveContact, signal } from '../js/traffic.js';
+import { createTraffic, stepTraffic, resolveContact } from '../js/traffic.js';
 import { createCity, B } from '../js/city.js';
 import { createStore, makeRecord, formatDistance, summarize } from '../js/storage.js';
 
@@ -31,36 +31,16 @@ test('distance comes from movement', () => {
   assert.ok(Math.abs(car.distance + car.z) < 0.5);
 });
 
-test('signals never show green both ways', () => {
-  const city = createCity('neon');
-  for (let t = 0; t < 120; t += 0.25) assert.ok(signal(city, 2, 3, 'u', t) === 'red' || signal(city, 2, 3, 'v', t) === 'red');
-});
-
-test('city traffic flows, turns, stops at lights and avoids collisions', () => {
-  const city = createCity('neon'), player = { u: 60, v: -5.25, y: 0, du: 1, dv: 0, speed: 0 };
-  const t = createTraffic(city, 32, 3, player);
-  let samples = 0, overlaps = 0, turns = 0, speed = 0, stops = 0;
-  const axes = new Map();
-  for (let i = 0; i < 600 * 30; i++) {
+test('one-way traffic flows without overlapping', () => {
+  const player = { u: 1.75, v: 0, speed: 0 }, t = createTraffic(createCity('neon'), 30, 3, player);
+  let overlaps = 0;
+  for (let i = 0; i < 300 * 30; i++) {
+    player.speed = 25; player.v += 25 / 30;
     stepTraffic(t, player, 1 / 30);
-    for (const c of t.cars) {
-      if (axes.has(c) && axes.get(c) !== c.axis) turns++;
-      axes.set(c, c.axis);
-      if (c.braking && c.speed < 0.5) stops++;
-    }
-    if (i % 30 === 0) for (let a = 0; a < t.cars.length; a++) {
-      const A = t.cars[a]; samples++; speed += A.speed;
-      for (let b = a + 1; b < t.cars.length; b++) {
-        const C = t.cars[b];
-        if (Math.abs(A.y - C.y) < 2 && Math.hypot(A.u - C.u, A.v - C.v) < 1.6) overlaps++;
-      }
-    }
+    for (let a = 0; a < t.cars.length; a++) for (let b = a + 1; b < t.cars.length; b++) if (Math.hypot(t.cars[a].u - t.cars[b].u, t.cars[a].p - t.cars[b].p) < 1.6) overlaps++;
+    assert.ok(t.cars.every((c) => c.dv > 0.9));
   }
-  console.log({ vehicles: t.cars.length, turns, meanKmh: +((speed / samples) * 3.6).toFixed(1), overlapRate: +(overlaps / samples).toFixed(4) });
-  assert.ok(t.cars.length >= 24);
-  assert.ok(turns > 50);
-  assert.ok(speed / samples > 3);
-  assert.ok(overlaps / samples < 0.01);
+  assert.ok(t.cars.length >= 15 && overlaps < 50, `${t.cars.length} cars, ${overlaps} overlaps`);
 });
 
 test('running into a car pushes the two apart', () => {

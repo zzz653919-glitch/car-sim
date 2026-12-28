@@ -55,7 +55,7 @@ const OPTIONS = [
   ['time', 'Time of day', [['night', 'Night'], ['sunset', 'Sunset'], ['sunrise', 'Sunrise'], ['auto', 'Cycle']]],
   ['weather', 'Weather', [['clear', 'Clear'], ['rain', 'Rain'], ['storm', 'Heavy rain'], ['fog', 'Fog'], ['auto', 'Cycle']]],
   ['traffic', 'Traffic', [['off', 'None'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy']]],
-  ['quality', 'Graphics quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]],
+  ['quality', 'Graphics quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]],
   ['headlights', 'Headlights (L)', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]],
   ['sound', 'Sound', [[true, 'On'], [false, 'Off']]],
   ['laneAssist', 'Steering assist', [[true, 'On'], [false, 'Off']]],

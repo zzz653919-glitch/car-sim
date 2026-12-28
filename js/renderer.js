@@ -1,5 +1,6 @@
 // Minimal forward WebGL2 renderer: sun shadows, sky reflections, fog, headlights.
 import { mul, ortho, lookAt, invert, normalize } from './math.js';
+import { createMaterials } from './materials.js';
 
 const COMMON = `#version 300 es
 precision highp float;
@@ -44,6 +45,16 @@ uniform vec3 uEye, uAmbient, uPaint, uLampPos[2], uLampDir;
 uniform vec2 uScreen;
 uniform float uFog, uHeadGlow, uTailGlow, uBeam, uShadowTexel, uShadowOn, uWet, uTime, uPlane, uMirrorOn, uClip, uRain, uTunnel;
 out vec4 outColor;
+uniform highp sampler2DArray uBase, uNorm, uORM;
+uniform float uScale[9];
+// GGX distribution, Smith visibility, Schlick fresnel
+vec3 ggx(vec3 N, vec3 V, vec3 L, float r, vec3 F0){
+  vec3 H = normalize(V+L); float a = max(r*r, 0.002), a2 = a*a;
+  float nh = max(dot(N,H),0.0), nv = max(dot(N,V),1e-3), nl = max(dot(N,L),0.0);
+  float d = nh*nh*(a2-1.0)+1.0, k = a*0.5;
+  vec3 F = F0 + (1.0-F0)*pow(1.0-max(dot(V,H),0.0), 5.0);
+  return min(F * a2/(d*d) * 0.25/((nv*(1.0-k)+k)*(nl*(1.0-k)+k)), vec3(12.0)) * nl;
+}
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
@@ -113,6 +124,30 @@ void main(){
     float a = smoothstep(0.5, 0.05, length(p)) * n * 0.6;
     outColor = vec4(tone(uAmbient*0.7 + uHorizon*0.4)*a, a); return;
   }
+  // choose a PBR set, project it in object space, apply all five maps
+  int layer = -1; float tile = 2.0, ao = 1.0, coat = kind==1 ? 1.0 : 0.0;
+  if (kind==5) { layer = 0; tile = 3.0; }
+  else if (kind==15) { layer = 1; tile = 2.4; }
+  else if (kind==1) { layer = 7; tile = 0.6; }
+  else if (kind==2) { layer = 8; tile = 1.5; }
+  else if (kind==9) { int s = int(fract(vParam.y*13.7)*5.0); layer = s + 1; tile = 3.0 + fract(vParam.y*31.0)*2.0; }
+  else if (kind==0) { layer = metal > 0.4 ? 2 : (rough > 0.85 && max(base.r,max(base.g,base.b)) < 0.08 ? 6 : 1); tile = metal > 0.4 ? 0.8 : 1.5; }
+  vec3 gn = abs(cross(dFdx(vLocal), dFdy(vLocal)));
+  vec2 st = (gn.y >= max(gn.x,gn.z) ? vLocal.xz : gn.x > gn.z ? vLocal.zy : vLocal.xy) / tile;
+  vec3 dp1 = dFdx(vPos), dp2 = dFdy(vPos); vec2 du1 = dFdx(st), du2 = dFdy(st);
+  if (layer >= 0) {
+    vec3 uvl = vec3(st, float(layer));
+    vec3 orm = texture(uORM, uvl).rgb, tn = texture(uNorm, uvl).xyz*2.0-1.0;
+    vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
+    vec3 T = p2*du1.x + p1*du2.x, B = p2*du1.y + p1*du2.y;
+    float len = max(dot(T,T), dot(B,B));
+    if (len > 0.0) N = normalize(mat3(T*inversesqrt(len), B*inversesqrt(len), N) * tn);
+    float glass = kind==9 ? smoothstep(0.5, 0.8, metal) : 0.0; // windows keep their glass values
+    base *= mix(texture(uBase, uvl).rgb * uScale[layer], vec3(1), glass);
+    rough = mix(orm.g, rough, max(glass, kind==2 ? 1.0 : 0.0));
+    metal = kind==2 ? metal : mix(orm.b, metal, glass);
+    ao = mix(orm.r, 1.0, glass);
+  }
   float pool = 0.0;
   if (kind==5 || kind==15) {
     vec2 q = vPos.xz + vec2(0.0);
@@ -126,17 +161,18 @@ void main(){
   }
   float ndl = max(dot(N,uSun),0.0), sh = ndl > 0.0 ? shadow(ndl) : 0.0;
   float open = vPos.y < -0.9 ? 0.0 : 1.0; // no sun or sky inside tunnels
-  vec3 H = normalize(V+uSun);
-  float gloss = exp2(10.0*(1.0-rough)+1.0);
-  float spec = pow(max(dot(N,H),0.0), gloss) * (gloss+8.0)/25.0;
+  if (kind==5 || kind==15) { float w = uWet * (0.5 + 0.5*smoothstep(0.3,0.75,noise(vLocal.xz*0.16))); rough = mix(rough, 0.08, w); base *= 1.0 - 0.3*w; }
   float fres = pow(1.0 - max(dot(N,V),0.0), 5.0);
   vec3 F0 = mix(vec3(0.04), base, metal);
   vec3 F = F0 + (1.0-F0)*fres;
   vec3 hemi = mix(uAmbient*0.5, uAmbient, N.y*0.5+0.5);
   if (open < 0.5) hemi = vec3(0.09,0.1,0.17);
-  vec3 col = base*(1.0-metal*0.65)*(hemi + uSunColor*ndl*sh*0.6*open);
-  col += uSunColor * spec * F * ndl * sh * (1.0-rough) * open;
-  if (kind!=5 && kind!=15) col += sky(reflect(-V,N)) * F * pow(1.0-rough, 2.0) * (open*0.9+0.1);
+  vec3 col = base*(1.0-metal)*(hemi*ao + uSunColor*ndl*sh*0.6*open);
+  col += uSunColor * ggx(N,V,uSun,rough,F0) * sh * open;
+  if (kind!=5 && kind!=15) { vec3 env = mix(sky(reflect(-V,N)), hemi + uHorizon*0.3, rough);
+    vec3 Fr = F0 + (max(vec3(1.0-rough), F0) - F0)*fres;
+    col += env * Fr * (1.0 - 0.6*rough) * ao * (open*0.9+0.1);
+    if (coat > 0.0) col += sky(reflect(-V,normalize(vNormal))) * (0.04 + 0.96*fres) + uSunColor * ggx(normalize(vNormal),V,uSun,0.06,vec3(0.04)) * sh * open; }
   col += pool * uNight * vec3(0.16,0.19,0.3) * (0.5 + base*6.0);
   // city glow rising from street level
   if (kind==9) col += vec3(0.05,0.012,0.06) * uNight * exp(-max(vPos.y,0.0)/14.0);
@@ -144,6 +180,7 @@ void main(){
     vec3 L = uLampPos[i]-vPos; float d = length(L); L /= d;
     float cone = smoothstep(0.86, 0.975, dot(-L, uLampDir));
     col += (base*0.8+0.02) * vec3(0.85,0.92,1.0) * uBeam * cone * (max(dot(N,L),0.0)*0.85+0.15) * 420.0/(30.0+d*d*0.55);
+    col += vec3(0.85,0.92,1.0) * ggx(N,V,L,rough,F0) * uBeam * cone * 420.0/(30.0+d*d*0.55);
   }
   // wet road: mirror image of the city, broken up by ripples
   if ((kind==5 || kind==15) && uWet > 0.01 && abs(vPos.y - uPlane) < 0.4) {
@@ -254,8 +291,10 @@ export class Renderer {
   setQuality(q) {
     const gl = this.gl;
     this.quality = q;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, q === 'high' ? 1.5 : q === 'medium' ? 1 : 0.7);
-    this.shadowSize = q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, q === 'ultra' ? 2 : q === 'high' ? 1.5 : q === 'medium' ? 1 : 0.7);
+    const texSize = q === 'ultra' ? 1024 : q === 'low' ? 128 : q === 'medium' ? 256 : 512;
+    if (texSize !== this.texSize) { this.materials?.dispose(); this.materials = createMaterials(gl, texSize); this.texSize = texSize; }
+    this.shadowSize = q === 'ultra' ? 4096 : q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
     if (this.shadowTex) { gl.deleteTexture(this.shadowTex); gl.deleteFramebuffer(this.shadowFbo); }
     this.shadowTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
@@ -349,7 +388,7 @@ export class Renderer {
     this.size = `${w}x${h}`;
     for (const t of this.targets) { gl.deleteFramebuffer(t.fbo); if (t.tex) gl.deleteTexture(t.tex); t.buffers.forEach((r) => gl.deleteRenderbuffer(r)); }
     this.targets = [];
-    const samples = Math.min(this.quality === 'high' ? 4 : 2, gl.getParameter(gl.MAX_SAMPLES));
+    const samples = Math.min(this.quality === 'high' || this.quality === 'ultra' ? 4 : 2, gl.getParameter(gl.MAX_SAMPLES));
     const q = (n) => Math.max(1, Math.round(n));
     this.msaa = this.quality === 'low' ? null : this.target(w, h, { depth: true, samples });
     this.resolve = this.quality === 'low' ? null : this.target(w, h);
@@ -420,12 +459,15 @@ export class Renderer {
         gl.uniform1i(P.u('uShadow'), 0);
         gl.uniform1i(P.u('uAds'), 1);
         gl.uniform1i(P.u('uMirror'), 2);
+        gl.uniform1i(P.u('uBase'), 3); gl.uniform1i(P.u('uNorm'), 4); gl.uniform1i(P.u('uORM'), 5);
+        gl.uniform1fv(P.u('uScale'), this.materials.scale);
       }
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.ads);
       // the mirror texture must not be bound while it is being rendered into
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, !mirrored && this.mirror ? this.mirror.tex : null);
 
+      this.materials.textures.forEach((t, i) => { gl.activeTexture(gl.TEXTURE3 + i); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); });
       gl.useProgram(this.main.p);
       for (const it of items) {
         if (mirrored && it.noMirror) continue;

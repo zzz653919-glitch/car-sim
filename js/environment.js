@@ -33,7 +33,7 @@ export function createEnvironment() {
       if (!sky) sky = goal;
       else {
         const k = 1 - Math.exp(-0.5 * dt);
-        for (const key of Object.keys(goal)) sky[key] = Array.isArray(goal[key]) ? goal[key].map((v, i) => lerp(sky[key][i], v, k)) : lerp(sky[key], goal[key], k);
+        for (const key of Object.keys(goal)) sky[key] = Array.isArray(goal[key]) ? goal[key].map((v, i) => lerp(sky[key][i], v, k)) : lerp(sky[key], goal[key], key === 'wet' && goal.wet < sky.wet ? 1 - Math.exp(-0.08 * dt) : k); // roads dry slowly
         sky.sun = normalize(sky.sun);
       }
       return { ...sky, time, weather };

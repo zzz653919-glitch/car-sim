@@ -1,16 +1,15 @@
 import { Renderer } from './renderer.js';
-import { createCity, B, DISTRICT_NAMES } from './city.js';
+import { createCity, B } from './city.js';
 import { buildChunk, unitMeshes } from './cityMesh.js';
 import { vehicleModel, wheelMesh, cockpitMesh, steeringWheelMesh } from './models.js';
 import { createCar, stepCar } from './physics.js';
-import { createTraffic, stepTraffic, resolveContact, signal, hasSignal } from './traffic.js';
+import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
 import { createEnvironment, WEATHERS } from './environment.js';
-import { createStore, makeRecord, formatDistance, formatDuration, MIN_DISTANCE } from './storage.js';
+import { createStore, summarize, makeRecord, formatDistance, formatDuration, MIN_DISTANCE } from './storage.js';
 import { Dashboard } from './dashboard.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { adAtlas } from './ads.js';
-import { drawMinimap } from './minimap.js';
 import { Mesh, K } from './geometry.js';
 import { $, PAINTS, renderHistory, renderStats, renderSettings, renderGarage, confirmDialog } from './ui.js';
 import { chain, translate, scale, rotX, rotY, rotZ, perspective, lookAt, mul, damp, clamp } from './math.js';
@@ -18,9 +17,9 @@ import { chain, translate, scale, rotX, rotY, rotZ, perspective, lookAt, mul, da
 const DENSITY = { off: 0, light: 16, medium: 32, heavy: 48 };
 const DISTRICT_TRAFFIC = { downtown: 1.15, commercial: 1.25, residential: 0.7, industrial: 0.85 };
 const CAMERAS = ['Third person', 'Cockpit'];
-const RADIUS = { low: 2, medium: 3, high: 4 };
+const RADIUS = { low: 2, medium: 3, high: 4, ultra: 4 };
 const STEP = 1 / 120;
-const START = [60, -5.25];
+const START = [1.75, 40];
 
 let backend;
 try { backend = window.localStorage; } catch { backend = { getItem: () => null, setItem: () => { throw new Error(); }, removeItem() {} }; }
@@ -39,7 +38,6 @@ const models = Object.fromEntries(['sport', 'hatch', 'suv', 'truck', 'bus'].map(
 }));
 const interior = renderer.upload(cockpitMesh()), steeringWheel = renderer.upload(steeringWheelMesh());
 const lampMesh = (color) => { const m = new Mesh(); m.box(0, 0.5, 0, 1, 1, 1, { c: color, r: 0.4, k: K.NEON }); return renderer.upload(m); };
-const signalGeo = { red: lampMesh([1, 0.03, 0.05]), yellow: lampMesh([1, 0.6, 0.02]), green: lampMesh([0.05, 1, 0.45]) };
 const units = Object.fromEntries(Object.entries(unitMeshes()).map(([k, m]) => [k, renderer.upload(m)]));
 
 const dashboard = new Dashboard($('cluster'));
@@ -48,7 +46,7 @@ const environment = createEnvironment();
 const chunks = new Map(), queue = [];
 let city = createCity(settings.seed), car, traffic, sky;
 let screen = 'menu', session = null, accumulator = 0, last = performance.now(), clock = 0, orbit = 2.2, camHeading = 0;
-let lightsOverride = null, toastTimer = 0, draftTimer = 0, hitCooldown = 0, mapTimer = 0, frames = 0, fpsTime = 0, fps = 60;
+let lightsOverride = null, toastTimer = 0, draftTimer = 0, hitCooldown = 0, best = null, frames = 0, fpsTime = 0, fps = 60;
 
 const plan = () => city.unwarp(car.x, car.z);
 function playerState() {
@@ -61,7 +59,7 @@ const trafficCount = () => { const [u, v] = plan(); return Math.round(DENSITY[se
 function placeCar() {
   car = createCar();
   [car.x, car.z] = city.warp(...START);
-  car.heading = city.headingOf(1, 0, ...START);
+  car.heading = city.headingOf(0, 1);
   camHeading = car.heading;
 }
 function resetWorld(seed = Math.floor(Math.random() * 1e6)) {
@@ -110,6 +108,7 @@ function startDrive() {
   resetWorld();
   stream(true);
   const start = Date.now();
+  best = summarize(store.list());
   session = { start, id: makeRecord({ start, end: start, distance: 0, maxSpeed: 0, duration: 0 }).id };
   show('drive');
 }
@@ -185,11 +184,10 @@ function loadChunk(i, j) {
 }
 /** Keep the chunks around the player loaded. One new chunk per frame unless `all`. */
 function stream(all = false) {
-  const [u, v] = plan(), ci = Math.floor(u / B), cj = Math.floor(v / B), R = RADIUS[settings.quality] ?? 3;
-  for (const [key, c] of chunks) if (Math.max(Math.abs(c.i - ci), Math.abs(c.j - cj)) > R + (all ? 0 : 1)) { disposeChunk(c); chunks.delete(key); }
+  const cj = Math.floor(plan()[1] / B), R = RADIUS[settings.quality] ?? 3;
+  for (const [key, c] of chunks) if (c.j < cj - 2 || c.j > cj + R + 1) { disposeChunk(c); chunks.delete(key); }
   queue.length = 0;
-  for (let i = ci - R; i <= ci + R; i++) for (let j = cj - R; j <= cj + R; j++) if (!chunks.has(`${i},${j}`)) queue.push([i, j, (i + 0.5 - u / B) ** 2 + (j + 0.5 - v / B) ** 2]);
-  queue.sort((a, b) => a[2] - b[2]);
+  for (let j = cj - 1; j <= cj + R + 1; j++) for (const i of [-1, 0]) if (!chunks.has(`${i},${j}`)) queue.push([i, j]);
   for (const [i, j] of all ? queue : queue.slice(0, 1)) loadChunk(i, j);
 }
 
@@ -247,23 +245,11 @@ function scene(cam, origin) {
   for (const t of traffic.cars) {
     const [x, z] = city.warp(t.u, t.v);
     if (Math.hypot(x - car.x, z - car.z) > 330) continue;
-    const slope = t.curve ? 0 : (city.height(t.axis, t.line, t.p + t.dir) - t.y);
-    add(t.kind, x, t.y, z, city.headingOf(t.du, t.dv, t.u, t.v), Math.atan(slope), t.color, {
+    add(t.kind, x, 0, z, city.headingOf(t.du, t.dv), 0, t.color, {
       heave: 0, roll: 0, pitch: 0, steer: 0, spin: t.wheelAngle, head: sky.night > 0.3 ? 3 : 0.12, tail: t.braking ? 2.4 : sky.night > 0.3 ? 0.6 : 0.08,
     });
   }
 
-  // Traffic lights at nearby junctions.
-  const [u, v] = plan(), ci = Math.round(u / B), cj = Math.round(v / B);
-  for (let i = ci - 2; i <= ci + 2; i++) for (let j = cj - 2; j <= cj + 2; j++) {
-    const node = city.node(i, j);
-    if (!hasSignal(node)) continue;
-    const wi = (i % 4 === 0 ? 3 : i % 2 === 0 ? 2 : 1) * 3.5 + 1.8, wj = (j % 4 === 0 ? 3 : j % 2 === 0 ? 2 : 1) * 3.5 + 1.8;
-    for (const [du, dv, axis] of [[1, 1, 'v'], [-1, -1, 'v'], [1, -1, 'u'], [-1, 1, 'u']]) {
-      const [x, z] = city.warp(i * B + du * wi, j * B + dv * wj);
-      items.push({ geo: signalGeo[signal(city, i, j, axis, traffic.time)], model: chain(translate(x - origin[0], 4.4, z - origin[1]), scale(0.55, 1, 0.55)), noShadow: true });
-    }
-  }
   return { items, batches };
 }
 
@@ -334,12 +320,10 @@ function frame(now) {
     $('hud-speed').textContent = Math.round(car.v * 3.6);
     $('hud-distance').textContent = formatDistance(car.distance);
     $('hud-time').textContent = formatDuration(car.time);
-    if ((mapTimer -= dt) <= 0) {
-      mapTimer = 0.1;
-      const [u, v] = plan();
-      drawMinimap($('minimap'), city, car, [u, v], traffic.cars);
-      $('district').textContent = car.y < -3 ? 'Underground' : car.y > 3 ? 'Skyway' : DISTRICT_NAMES[city.district(Math.floor(u / B), Math.floor(v / B))];
-    }
+    const live = car.time > 0 ? (car.distance / car.time) * 3.6 : 0;
+    $('hud-max').textContent = `${Math.round(car.maxSpeed * 3.6)} / ${Math.round(live)}`;
+    $('hud-record').textContent = `${formatDistance(Math.max(best.longest, car.distance))} · ${Math.round(Math.max(best.maxSpeed, car.maxSpeed * 3.6))} km/h`;
+    $('hud-session').textContent = best.count + 1;
   }
   audio.update(car, controls.throttle, screen === 'drive' && settings.sound);
   frames++; fpsTime += dt;
