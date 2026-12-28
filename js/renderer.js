@@ -47,6 +47,9 @@ uniform float uFog, uHeadGlow, uTailGlow, uBeam, uShadowTexel, uShadowOn, uWet, 
 out vec4 outColor;
 uniform highp sampler2DArray uBase, uNorm, uORM;
 uniform float uScale[9];
+uniform mat4 uMirrorVP;
+uniform vec3 uShift;
+uniform vec2 uOrigin;
 // GGX distribution, Smith visibility, Schlick fresnel
 vec3 ggx(vec3 N, vec3 V, vec3 L, float r, vec3 F0){
   vec3 H = normalize(V+L); float a = max(r*r, 0.002), a2 = a*a;
@@ -159,9 +162,23 @@ void main(){
       pool = exp(-(a*a)/45.0 - (vNormal.z*vNormal.z)/40.0);
     }
   }
+  float puddle = 0.0;
+  if (kind==5 || kind==15) { // irregular puddles fixed to the road, growing with the weather
+    vec2 q = vPos.xz + uOrigin;
+    float n = noise(q*0.11)*0.6 + noise(q*0.37+7.0)*0.28 + noise(q*1.3)*0.12, t = mix(0.76, 0.45, uWet);
+    puddle = smoothstep(t, t+0.05, n) * smoothstep(0.12, 0.45, uWet);
+    rough = mix(mix(rough, 0.3, uWet), 0.03, puddle);
+    base *= 1.0 - 0.6*uWet - 0.2*puddle;
+    vec2 ripple = vec2(noise(q*2.3 + uTime*(0.5+uRain)), noise(q*2.7 - uTime*(0.7+uRain))) - 0.5;
+    N = normalize(mix(N, vec3(ripple.x*(0.03+0.12*uRain), 1.0, ripple.y*(0.03+0.12*uRain)), puddle));
+  }
+  if (kind==1 || kind==2 || (kind==0 && metal > 0.4)) { // city lights seen in paint, glass and chrome
+    vec3 d = reflect(-V, N);
+    float a = atan(d.z, d.x)*9.0, band = smoothstep(0.75, 1.0, sin(a)*sin(a*2.3+1.7)) * smoothstep(-0.05, 0.1, d.y) * (1.0-smoothstep(0.25, 0.7, d.y));
+    emit += mix(vec3(0.05,0.7,1.0), vec3(1.0,0.08,0.5), step(0.0, sin(a*0.5))) * band * uNight * (1.0-rough) * (0.04 + 0.5*pow(1.0-max(dot(N,V),0.0),5.0) + 0.12*metal);
+  }
   float ndl = max(dot(N,uSun),0.0), sh = ndl > 0.0 ? shadow(ndl) : 0.0;
   float open = vPos.y < -0.9 ? 0.0 : 1.0; // no sun or sky inside tunnels
-  if (kind==5 || kind==15) { float w = uWet * (0.5 + 0.5*smoothstep(0.3,0.75,noise(vLocal.xz*0.16))); rough = mix(rough, 0.08, w); base *= 1.0 - 0.3*w; }
   float fres = pow(1.0 - max(dot(N,V),0.0), 5.0);
   vec3 F0 = mix(vec3(0.04), base, metal);
   vec3 F = F0 + (1.0-F0)*fres;
@@ -182,22 +199,23 @@ void main(){
     col += (base*0.8+0.02) * vec3(0.85,0.92,1.0) * uBeam * cone * (max(dot(N,L),0.0)*0.85+0.15) * 420.0/(30.0+d*d*0.55);
     col += vec3(0.85,0.92,1.0) * ggx(N,V,L,rough,F0) * uBeam * cone * 420.0/(30.0+d*d*0.55);
   }
-  // wet road: mirror image of the city, broken up by ripples
-  if ((kind==5 || kind==15) && uWet > 0.01 && abs(vPos.y - uPlane) < 0.4) {
-    float puddle = smoothstep(0.3, 0.75, noise(vLocal.xz*0.16));
-    float wet = uWet * (0.45 + 0.55*puddle) * (kind==5 ? 1.0 : 0.6);
-    col *= 1.0 - 0.45*wet;
-    vec2 wobble = vec2(noise(vLocal.xz*1.7 + uTime*(1.0+uRain)), noise(vLocal.xz*1.9 - uTime*1.3)) - 0.5;
-    float mirrorF = 0.12 + 0.88*pow(1.0 - max(V.y,0.0), 3.0);
+  // wet road: the real mirrored scene, blurred by roughness and bent by the surface normal
+  if ((kind==5 || kind==15) && uWet > 0.05 && abs(vPos.y - uPlane) < 0.4) {
+    float dist = length(uEye-vPos);
+    float graze = pow(1.0 - max(V.y,0.0), 3.0);
+    float film = smoothstep(0.05, 0.9, uWet) * 0.8;
+    float amount = mix(film * (0.3+0.7*graze), 0.35+0.55*graze, puddle) * (kind==5 ? 1.0 : 0.6);
     if (uMirrorOn > 0.5) {
-      vec2 uv = gl_FragCoord.xy/uScreen + wobble*(0.006 + 0.022*(1.0-puddle) + 0.01*uRain);
-      vec3 m = (texture(uMirror, uv).rgb*0.5 + texture(uMirror, uv+vec2(0.0,0.012)).rgb*0.3 + texture(uMirror, uv+vec2(0.0,0.03)).rgb*0.2);
-      outColor = vec4(mix(tone(col), m, clamp(wet*mirrorF*(0.55+0.45*puddle), 0.0, 0.9)), 1.0);
-      float f = 1.0 - exp(-pow(length(uEye-vPos)*uFog, 2.0));
-      outColor.rgb = mix(outColor.rgb, tone(sky(normalize(vec3(-V.x,0.015,-V.z)))), f);
+      vec4 p = uMirrorVP * vec4(vPos + uShift, 1.0); // valid even when the mirror is a frame old
+      vec2 uv = p.xy/p.w*0.5+0.5 + N.xz * mix(0.035, 0.02, puddle);
+      float lod = rough*7.0 + smoothstep(30.0, 180.0, dist), stretch = 0.003 + rough*0.06;
+      vec3 m = textureLod(uMirror, uv, lod).rgb*0.5 + textureLod(uMirror, uv+vec2(0.0,stretch), lod+0.5).rgb*0.25 + textureLod(uMirror, uv-vec2(0.0,stretch), lod+0.5).rgb*0.25;
+      vec3 lit = mix(tone(col + emit), m*0.95, clamp(amount, 0.0, 0.85));
+      float f = 1.0 - exp(-pow(dist*uFog, 2.0));
+      outColor = vec4(mix(lit, tone(sky(normalize(vec3(-V.x,0.015,-V.z)))), f), 1.0);
       return;
     }
-    col += sky(reflect(-V,N)) * wet * mirrorF * 0.6;
+    col += sky(reflect(-V,N)) * amount * 0.6;
   }
   col += emit;
   float f = 1.0 - exp(-pow(length(uEye-vPos)*uFog, 2.0));
@@ -358,7 +376,7 @@ export class Renderer {
   }
   release(b) { this.pool.push(b); }
 
-  target(w, h, { depth = false, samples = 0 } = {}) {
+  target(w, h, { depth = false, samples = 0, mips = false } = {}) {
     const gl = this.gl, fbo = gl.createFramebuffer(), t = { fbo, w, h, buffers: [] };
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     const renderbuffer = (format, attachment) => {
@@ -372,8 +390,8 @@ export class Renderer {
     else {
       t.tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texStorage2D(gl.TEXTURE_2D, mips ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, gl.RGBA8, w, h);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
@@ -394,14 +412,16 @@ export class Renderer {
     this.resolve = this.quality === 'low' ? null : this.target(w, h);
     this.blurA = this.quality === 'low' ? null : this.target(q(w / 4), q(h / 4));
     this.blurB = this.quality === 'low' ? null : this.target(q(w / 4), q(h / 4));
-    this.mirror = this.quality === 'low' ? null : this.target(q(w / 2), q(h / 2), { depth: true });
+    const scale = { medium: 0.35, high: 0.5, ultra: 0.75 }[this.quality];
+    this.mirror = this.quality === 'low' ? null : this.target(q(w * scale), q(h * scale), { depth: true, mips: true });
+    this.captured = null; // view of the last mirror render
   }
 
   /**
    * items: single meshes {geo, model, paint?, tail?, head?, noShadow?}
    * batches: instanced {batch, offset, shadow?, transparent?, mirror?}
    */
-  render({ items, batches, viewProj, mirrorViewProj, eye, focus, sky, lamps, time, plane, clip }) {
+  render({ items, batches, viewProj, mirrorViewProj, eye, focus, sky, lamps, time, plane, origin }) {
     const gl = this.gl, c = this.canvas;
     const w = Math.max(1, Math.round(c.clientWidth * this.pixelRatio)), h = Math.max(1, Math.round(c.clientHeight * this.pixelRatio));
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -428,7 +448,8 @@ export class Renderer {
       for (const b of batches) if (b.shadow) { gl.uniform3fv(this.depthInst.u('uOffset'), b.offset); drawBatch(b); }
     }
 
-    const common = (P, camera, mirrored) => {
+    this.frame = (this.frame || 0) + 1;
+    const common = (P, camera) => {
       gl.useProgram(P.p);
       gl.uniform3fv(P.u('uSun'), sky.sun); gl.uniform3fv(P.u('uSunColor'), sky.sunColor);
       gl.uniform3fv(P.u('uZenith'), sky.zenith); gl.uniform3fv(P.u('uHorizon'), sky.horizon);
@@ -452,7 +473,11 @@ export class Renderer {
         gl.uniform1f(P.u('uTime'), time);
         gl.uniform1f(P.u('uPlane'), plane);
         gl.uniform1f(P.u('uClip'), mirrored ? 1 : 0);
-        gl.uniform1f(P.u('uMirrorOn'), !mirrored && this.mirror ? 1 : 0);
+        gl.uniform1f(P.u('uMirrorOn'), !mirrored && this.captured ? 1 : 0);
+        const last = this.captured;
+        gl.uniformMatrix4fv(P.u('uMirrorVP'), false, last ? last.vp : vp);
+        gl.uniform3f(P.u('uShift'), last ? origin[0] - last.origin[0] : 0, 0, last ? origin[1] - last.origin[1] : 0);
+        gl.uniform2f(P.u('uOrigin'), origin[0] % 3200, origin[1] % 3200);
         gl.uniform2f(P.u('uScreen'), w, h);
         gl.uniformMatrix4fv(P.u('uViewProj'), false, vp);
         gl.uniformMatrix4fv(P.u('uLightVP'), false, lightVP);
@@ -505,7 +530,12 @@ export class Renderer {
       gl.disable(gl.BLEND);
     };
 
-    if (this.mirror && sky.wet > 0.05) scene(this.mirror, mirrorViewProj, [eye[0], 2 * plane - eye[1], eye[2]], true);
+    if (!this.mirror || sky.wet <= 0.05) this.captured = null;
+    else if (!this.captured || this.quality === 'ultra' || this.frame % 2 === 0) { // shared mirror, half rate below Ultra
+      scene(this.mirror, mirrorViewProj, [eye[0], 2 * plane - eye[1], eye[2]], true);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.mirror.tex); gl.generateMipmap(gl.TEXTURE_2D);
+      this.captured = { vp: mirrorViewProj, origin };
+    }
     scene(this.msaa, viewProj, eye, false);
     if (!this.msaa) return;
 

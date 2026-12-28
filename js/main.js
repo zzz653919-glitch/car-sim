@@ -18,6 +18,7 @@ const DENSITY = { off: 0, light: 16, medium: 32, heavy: 48 };
 const DISTRICT_TRAFFIC = { downtown: 1.15, commercial: 1.25, residential: 0.7, industrial: 0.85 };
 const CAMERAS = ['Third person', 'Cockpit'];
 const RADIUS = { low: 2, medium: 3, high: 4, ultra: 4 };
+const MIRROR_RANGE = { medium: 220, high: 300, ultra: 360 };
 const STEP = 1 / 120;
 const START = [1.75, 40];
 
@@ -218,7 +219,7 @@ function scene(cam, origin) {
       // level of detail: small objects and poles disappear with distance
       if ((b.name === 'minor' && dist > 380) || (b.name === 'poles' && dist > 300)) continue;
       if (!seen && !mirrored && b.name !== 'major') continue;
-      batches.push({ batch: b.batch, offset, transparent: b.transparent, shadow: (b.name === 'major' || b.name === 'poles') && dist < 250, mirror: mirrored && dist < 330 });
+      batches.push({ batch: b.batch, offset, transparent: b.transparent, shadow: (b.name === 'major' || b.name === 'poles') && dist < 250, mirror: mirrored && dist < (MIRROR_RANGE[settings.quality] ?? 250) });
     }
   }
 
@@ -310,7 +311,7 @@ function frame(now) {
     const fx = Math.sin(car.heading), fz = -Math.cos(car.heading), pos = [];
     for (const side of [-0.65, 0.65]) pos.push(fx * 2.45 - fz * side, car.y + 0.72, fz * 2.45 + fx * side);
     renderer.render({
-      ...scene(cam, origin), viewProj: cam.viewProj, mirrorViewProj: cam.mirrorViewProj, eye: cam.eye, sky, time: clock, plane: car.y,
+      ...scene(cam, origin), viewProj: cam.viewProj, mirrorViewProj: cam.mirrorViewProj, eye: cam.eye, sky, time: clock, plane: car.y, origin,
       focus: [fx * 30, car.y, fz * 30],
       lamps: { pos: new Float32Array(pos), dir: [fx * 0.995, car.slope - 0.1, fz * 0.995], power: lightsOn() ? (sky.night < 0.9 ? 0.4 : 0.8) : 0 },
     });

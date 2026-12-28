@@ -7,10 +7,10 @@ export const TIMES = {
   sunrise: { sun: normalize([0.8, 0.24, 0.3]), sunColor: [2.0, 1.4, 0.85], zenith: [0.1, 0.22, 0.45], horizon: [0.85, 0.55, 0.42], ambient: [0.38, 0.36, 0.44], night: 0.35 },
 };
 export const WEATHERS = {
-  clear: { rain: 0, wet: 0.18, fog: 0.0024, dim: 1 },
-  rain: { rain: 0.45, wet: 0.8, fog: 0.0036, dim: 0.65 },
+  clear: { rain: 0, wet: 0.03, fog: 0.0024, dim: 1 },
+  rain: { rain: 0.45, wet: 0.55, fog: 0.0036, dim: 0.65 },
   storm: { rain: 1, wet: 1, fog: 0.0052, dim: 0.45 },
-  fog: { rain: 0, wet: 0.45, fog: 0.0105, dim: 0.75 },
+  fog: { rain: 0, wet: 0.3, fog: 0.0105, dim: 0.75 },
 };
 const TIME_ORDER = ['sunset', 'night', 'sunrise'], WEATHER_ORDER = ['clear', 'rain', 'storm', 'rain', 'clear', 'fog'];
 export const TIME_PERIOD = 120, WEATHER_PERIOD = 75;
