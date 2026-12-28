@@ -1,0 +1,86 @@
+// Menu screens: history, statistics, settings, garage.
+import { summarize, formatDistance, formatDuration } from './storage.js';
+
+export const PAINTS = [['Crimson', [0.45, 0.008, 0.012]], ['Midnight blue', [0.012, 0.045, 0.22]], ['Pearl white', [0.78, 0.79, 0.8]], ['Graphite', [0.07, 0.08, 0.095]], ['Silver', [0.42, 0.45, 0.48]], ['Racing green', [0.008, 0.11, 0.06]], ['Sunburst', [0.85, 0.38, 0.008]]];
+export const $ = (id) => document.getElementById(id);
+
+export function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+const day = (t) => new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const stat = (label, value) => el('div', { className: 'stat' }, el('span', { textContent: label }), el('b', { textContent: value }));
+
+export function confirmDialog(message, action, label = 'Delete') {
+  $('confirm-text').textContent = message;
+  $('confirm-yes').textContent = label;
+  $('confirm').hidden = false;
+  $('confirm-yes').onclick = () => { $('confirm').hidden = true; action(); };
+  $('confirm-no').onclick = () => { $('confirm').hidden = true; };
+}
+
+export function renderHistory(store, openId = null) {
+  const records = store.list(), sum = summarize(records), body = $('history-body');
+  $('history-summary').replaceChildren(stat('Total driven', formatDistance(sum.distance)), stat('Best max speed', `${Math.round(sum.maxSpeed)} km/h`), stat('Drives', String(sum.count)));
+  $('clear-history').disabled = !records.length;
+  if (!records.length) return body.replaceChildren(el('p', { className: 'empty', textContent: 'No drives yet. Drive at least 10 metres and it will appear here.' }));
+  body.replaceChildren(...records.map((r) => {
+    const open = r.id === openId;
+    const head = el('button', { className: 'record-head', ariaExpanded: String(open), onclick: () => renderHistory(store, open ? null : r.id) },
+      el('span', {}, el('b', { textContent: day(r.start) }), el('small', { textContent: clock(r.start) })),
+      el('span', { textContent: formatDistance(r.distance) }), el('span', { textContent: `${Math.round(r.maxSpeed)} km/h max` }));
+    const card = el('article', { className: 'record' }, head);
+    if (open) card.append(el('div', { className: 'record-detail' },
+      stat('Date', day(r.start)), stat('Started', clock(r.start)), stat('Ended', clock(r.end)), stat('Distance', formatDistance(r.distance)),
+      stat('Max speed', `${r.maxSpeed.toFixed(1)} km/h`), stat('Average speed', `${r.avgSpeed.toFixed(1)} km/h`), stat('Driving time', formatDuration(r.duration)),
+      el('button', { className: 'danger delete-record', textContent: 'Delete record', onclick: () => confirmDialog('Delete this driving record?', () => { store.remove(r.id); renderHistory(store); }) })));
+    return card;
+  }));
+}
+
+export function renderStats(store) {
+  const records = store.list(), s = summarize(records);
+  $('stats-body').replaceChildren(stat('Total distance', formatDistance(s.distance)), stat('Total driving time', formatDuration(s.duration)), stat('Drives', String(s.count)),
+    stat('Best max speed', `${Math.round(s.maxSpeed)} km/h`), stat('Overall average', `${Math.round(s.avgSpeed)} km/h`), stat('Longest drive', formatDistance(s.longest)));
+  const recent = records.slice(0, 12).reverse(), max = Math.max(1, ...recent.map((r) => r.distance));
+  $('stats-chart').replaceChildren(...recent.map((r) => el('div', { className: 'bar', title: `${day(r.start)} ${clock(r.start)}` },
+    el('small', { textContent: formatDistance(r.distance) }), el('i', { style: `height:${Math.max(2, (r.distance / max) * 120)}px` }))));
+  $('stats-chart-title').hidden = !recent.length;
+}
+
+const OPTIONS = [
+  ['time', 'Time of day', [['night', 'Night'], ['sunset', 'Sunset'], ['sunrise', 'Sunrise'], ['auto', 'Cycle']]],
+  ['weather', 'Weather', [['clear', 'Clear'], ['rain', 'Rain'], ['storm', 'Heavy rain'], ['fog', 'Fog'], ['auto', 'Cycle']]],
+  ['traffic', 'Traffic', [['off', 'None'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy']]],
+  ['quality', 'Graphics quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]],
+  ['headlights', 'Headlights (L)', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]],
+  ['sound', 'Sound', [[true, 'On'], [false, 'Off']]],
+  ['laneAssist', 'Steering assist', [[true, 'On'], [false, 'Off']]],
+];
+
+export function renderSettings(settings, change) {
+  const seed = el('input', { id: 'seed-input', value: settings.seed, maxLength: 24, ariaLabel: 'City seed' });
+  const apply = (value) => { change('seed', value.trim() || 'neon'); renderSettings(settings, change); };
+  const seedRow = el('form', { className: 'setting', onsubmit: (e) => { e.preventDefault(); apply(seed.value); } },
+    el('span', { textContent: 'City seed (same seed, same city)' }),
+    el('div', { className: 'segmented' }, seed, el('button', { type: 'submit', textContent: 'Build' }),
+      el('button', { type: 'button', textContent: 'Random', onclick: () => apply(Math.random().toString(36).slice(2, 8)) })));
+  $('settings-body').replaceChildren(seedRow, ...OPTIONS.map(([key, label, values]) => el('div', { className: 'setting' },
+    el('span', { textContent: label }),
+    el('div', { className: 'segmented' }, ...values.map(([value, text]) => el('button', {
+      textContent: text, className: settings[key] === value ? 'active' : '',
+      onclick: () => { change(key, value); renderSettings(settings, change); },
+    }))))));
+}
+
+export function renderGarage(settings, change) {
+  $('paint-name').textContent = PAINTS[settings.paint]?.[0] ?? '';
+  $('swatches').replaceChildren(...PAINTS.map(([name, rgb], i) => el('button', {
+    ariaLabel: name, title: name, className: i === settings.paint ? 'active' : '',
+    style: `background:rgb(${rgb.map((v) => Math.round(Math.pow(v, 1 / 2.2) * 255)).join(',')})`,
+    onclick: () => { change('paint', i); renderGarage(settings, change); },
+  })));
+}

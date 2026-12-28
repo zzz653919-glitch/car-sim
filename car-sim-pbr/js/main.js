@@ -1,0 +1,362 @@
+import { Renderer } from './renderer.js';
+import { createCity, B, DISTRICT_NAMES } from './city.js';
+import { buildChunk, unitMeshes } from './cityMesh.js';
+import { vehicleModel, wheelMesh, cockpitMesh, steeringWheelMesh } from './models.js';
+import { createCar, stepCar } from './physics.js';
+import { createTraffic, stepTraffic, resolveContact, signal, hasSignal } from './traffic.js';
+import { createEnvironment, WEATHERS } from './environment.js';
+import { createStore, makeRecord, formatDistance, formatDuration, MIN_DISTANCE } from './storage.js';
+import { Dashboard } from './dashboard.js';
+import { createInput } from './input.js';
+import { createAudio } from './audio.js';
+import { adAtlas } from './ads.js';
+import { drawMinimap } from './minimap.js';
+import { Mesh, K } from './geometry.js';
+import { $, PAINTS, renderHistory, renderStats, renderSettings, renderGarage, confirmDialog } from './ui.js';
+import { chain, translate, scale, rotX, rotY, rotZ, perspective, lookAt, mul, damp, clamp } from './math.js';
+
+const DENSITY = { off: 0, light: 16, medium: 32, heavy: 48 };
+const DISTRICT_TRAFFIC = { downtown: 1.15, commercial: 1.25, residential: 0.7, industrial: 0.85 };
+const CAMERAS = ['Third person', 'Cockpit'];
+const RADIUS = { low: 2, medium: 3, high: 4, ultra: 4 };
+const STEP = 1 / 120;
+const START = [60, -5.25];
+
+let backend;
+try { backend = window.localStorage; } catch { backend = { getItem: () => null, setItem: () => { throw new Error(); }, removeItem() {} }; }
+const store = createStore(backend);
+store.recoverDraft();
+const settings = store.settings();
+if (settings.camera >= CAMERAS.length) settings.camera = 0;
+
+let renderer;
+try { renderer = new Renderer($('scene'), adAtlas()); } catch (error) { $('fatal').hidden = false; $('fatal').textContent = `Cannot start 3D graphics: ${error.message}`; throw error; }
+renderer.setQuality(settings.quality);
+
+const models = Object.fromEntries(['sport', 'hatch', 'suv', 'truck', 'bus'].map((kind) => {
+  const m = vehicleModel(kind);
+  return [kind, { ...m, geo: renderer.upload(m.mesh), wheel: renderer.upload(wheelMesh(m.wheelR, kind === 'truck' || kind === 'bus' ? 0.34 : 0.25)) }];
+}));
+const interior = renderer.upload(cockpitMesh()), steeringWheel = renderer.upload(steeringWheelMesh());
+const lampMesh = (color) => { const m = new Mesh(); m.box(0, 0.5, 0, 1, 1, 1, { c: color, r: 0.4, k: K.NEON }); return renderer.upload(m); };
+const signalGeo = { red: lampMesh([1, 0.03, 0.05]), yellow: lampMesh([1, 0.6, 0.02]), green: lampMesh([0.05, 1, 0.45]) };
+const units = Object.fromEntries(Object.entries(unitMeshes()).map(([k, m]) => [k, renderer.upload(m)]));
+
+const dashboard = new Dashboard($('cluster'));
+const audio = createAudio();
+const environment = createEnvironment();
+const chunks = new Map(), queue = [];
+let city = createCity(settings.seed), car, traffic, sky;
+let screen = 'menu', session = null, accumulator = 0, last = performance.now(), clock = 0, orbit = 2.2, camHeading = 0;
+let lightsOverride = null, toastTimer = 0, draftTimer = 0, hitCooldown = 0, mapTimer = 0, frames = 0, fpsTime = 0, fps = 60;
+
+const plan = () => city.unwarp(car.x, car.z);
+function playerState() {
+  const [u, v] = plan(), j = city.jacobian(u, v), e = Math.sin(car.heading), n = Math.cos(car.heading);
+  const du = e - j.xv * n, dv = n - j.vu * e, l = Math.hypot(du, dv);
+  return { u, v, y: car.y, du: du / l, dv: dv / l, speed: car.reverse ? -car.v : car.v };
+}
+const trafficCount = () => { const [u, v] = plan(); return Math.round(DENSITY[settings.traffic] * DISTRICT_TRAFFIC[city.district(Math.floor(u / B), Math.floor(v / B))]); };
+
+function placeCar() {
+  car = createCar();
+  [car.x, car.z] = city.warp(...START);
+  car.heading = city.headingOf(1, 0, ...START);
+  camHeading = car.heading;
+}
+function resetWorld(seed = Math.floor(Math.random() * 1e6)) {
+  placeCar();
+  traffic = createTraffic(city, DENSITY[settings.traffic], seed);
+  accumulator = 0;
+}
+function rebuildCity() {
+  for (const chunk of chunks.values()) disposeChunk(chunk);
+  chunks.clear();
+  queue.length = 0;
+  city = createCity(settings.seed);
+  resetWorld(city.S >>> 0);
+  stream(true);
+}
+
+function show(name) {
+  screen = name;
+  for (const node of document.querySelectorAll('[data-screen]')) node.hidden = node.dataset.screen !== name;
+  $('hud').hidden = !(name === 'drive' || name === 'pause');
+  $('confirm').hidden = true;
+  input.clear();
+  if (name === 'history') renderHistory(store);
+  if (name === 'stats') renderStats(store);
+  if (name === 'settings') renderSettings(settings, change);
+  if (name === 'garage') renderGarage(settings, change);
+  if (name === 'menu') $('seed-label').textContent = `City seed: ${settings.seed}`;
+  if (name === 'pause') $('pause-info').textContent = `${formatDistance(car.distance)} · ${formatDuration(car.time)}${car.distance < MIN_DISTANCE ? ' · too short to save yet' : ''}`;
+}
+
+function change(key, value) {
+  settings[key] = value;
+  store.saveSettings(settings);
+  if (key === 'quality') { renderer.setQuality(value); stream(true); }
+  if (key === 'traffic') traffic = createTraffic(city, DENSITY[value], 5, playerState());
+  if (key === 'headlights') lightsOverride = null;
+  if (key === 'time' || key === 'weather') environment.snap();
+  if (key === 'seed') rebuildCity();
+}
+
+const record = () => makeRecord({ start: session.start, end: Date.now(), distance: car.distance, maxSpeed: car.maxSpeed, duration: car.time });
+function saveDraft() {
+  if (session && car.distance >= MIN_DISTANCE) store.saveDraft({ ...record(), id: session.id });
+}
+function startDrive() {
+  resetWorld();
+  stream(true);
+  const start = Date.now();
+  session = { start, id: makeRecord({ start, end: start, distance: 0, maxSpeed: 0, duration: 0 }).id };
+  show('drive');
+}
+function endDrive() {
+  if (session && car.distance >= MIN_DISTANCE) store.add({ ...record(), id: session.id });
+  store.clearDraft();
+  session = null;
+  resetWorld();
+  show('menu');
+}
+function pause() { if (screen === 'drive') { saveDraft(); show('pause'); } else if (screen === 'pause') show('drive'); }
+function nextCamera() {
+  change('camera', (settings.camera + 1) % CAMERAS.length);
+  toast(`${CAMERAS[settings.camera]} camera`);
+}
+function toggleReverse() {
+  if (screen !== 'drive') return;
+  if (car.v > 0.5) return toast('Stop before changing direction');
+  car.reverse = !car.reverse;
+  toast(car.reverse ? 'Reverse' : 'Drive');
+}
+const lightsOn = () => lightsOverride ?? (settings.headlights === 'on' || (settings.headlights === 'auto' && (sky.night > 0.3 || sky.rain > 0.2 || car.y < -1)));
+function toast(text) { $('toast').textContent = text; $('toast').hidden = false; toastTimer = 1.6; }
+
+const input = createInput({
+  driving: () => screen === 'drive' || screen === 'pause',
+  camera: nextCamera,
+  lights: () => { lightsOverride = !lightsOn(); toast(`Headlights ${lightsOverride ? 'on' : 'off'}`); },
+  reverse: toggleReverse,
+  pause,
+  back: () => { if (screen !== 'menu') show('menu'); },
+});
+
+$('start').onclick = startDrive;
+$('pause-button').onclick = pause;
+$('camera-button').onclick = nextCamera;
+$('reverse-button').onclick = toggleReverse;
+$('resume').onclick = () => show('drive');
+$('end-drive').onclick = endDrive;
+$('clear-history').onclick = () => confirmDialog('Clear all driving history? This cannot be undone.', () => { store.clear(); renderHistory(store); }, 'Clear history');
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => show(b.dataset.go);
+document.addEventListener('visibilitychange', () => { if (document.hidden && screen === 'drive') pause(); });
+window.addEventListener('pagehide', saveDraft);
+
+function update(dt) {
+  const controls = input.read();
+  controls.grip = 1 - 0.2 * (sky?.wet ?? 0); // longer braking on wet roads
+  stepCar(car, controls, dt, settings.laneAssist, city);
+  const me = playerState();
+  stepTraffic(traffic, me, dt);
+  hitCooldown -= dt;
+  const before = [me.u, me.v];
+  if (resolveContact(traffic, me)) {
+    const road = city.constrain(me.u, me.v, car.y, 1.05);
+    [car.x, car.z] = city.warp(road.u, road.v);
+    car.v *= Math.hypot(me.u - before[0], me.v - before[1]) > 0.1 ? 0.8 : 0.97;
+    if (hitCooldown <= 0) { toast('Collision'); hitCooldown = 2; }
+  }
+  return controls;
+}
+
+// ---------- chunk streaming ----------
+function disposeChunk(c) {
+  renderer.free(c.road);
+  for (const b of c.batches) renderer.release(b.batch);
+}
+function loadChunk(i, j) {
+  const data = buildChunk(city, i, j);
+  const parts = [['major', units.box, {}], ['minor', units.box, {}], ['poles', units.pole, {}], ['signs', units.quad, {}], ['holo', units.quad, { transparent: true }]];
+  const batches = parts.filter(([name]) => data[name].length).map(([name, geo, opts]) => ({ name, batch: renderer.batch(geo, data[name]), ...opts }));
+  const top = batches.length ? 260 : 10;
+  chunks.set(data.key, { i, j, origin: data.origin, road: renderer.upload(data.road), batches, top });
+}
+/** Keep the chunks around the player loaded. One new chunk per frame unless `all`. */
+function stream(all = false) {
+  const [u, v] = plan(), ci = Math.floor(u / B), cj = Math.floor(v / B), R = RADIUS[settings.quality] ?? 3;
+  for (const [key, c] of chunks) if (Math.max(Math.abs(c.i - ci), Math.abs(c.j - cj)) > R + (all ? 0 : 1)) { disposeChunk(c); chunks.delete(key); }
+  queue.length = 0;
+  for (let i = ci - R; i <= ci + R; i++) for (let j = cj - R; j <= cj + R; j++) if (!chunks.has(`${i},${j}`)) queue.push([i, j, (i + 0.5 - u / B) ** 2 + (j + 0.5 - v / B) ** 2]);
+  queue.sort((a, b) => a[2] - b[2]);
+  for (const [i, j] of all ? queue : queue.slice(0, 1)) loadChunk(i, j);
+}
+
+/** Frustum test for a chunk's bounding box, relative to the render origin. */
+function visible(vp, x0, y0, z0, x1, y1, z1) {
+  for (let plane = 0; plane < 5; plane++) {
+    const axis = plane >> 1, sign = plane & 1 ? -1 : 1;
+    const a = vp[3] + sign * vp[axis], b = vp[7] + sign * vp[4 + axis], c = vp[11] + sign * vp[8 + axis], d = vp[15] + sign * vp[12 + axis];
+    if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + d < 0) return false;
+  }
+  return true;
+}
+
+function scene(cam, origin) {
+  const items = [], batches = [], paint = PAINTS[settings.paint]?.[1] ?? PAINTS[0][1];
+  const I = translate(0, 0, 0);
+  for (const c of chunks.values()) {
+    const x = c.origin[0] - origin[0], z = c.origin[1] - origin[1], offset = [x, 0, z];
+    const box = [x - 40, -12, z - B - 40, x + B + 40, c.top, z + 40];
+    const seen = visible(cam.viewProj, ...box), mirrored = visible(cam.mirrorViewProj, ...box);
+    const dist = Math.hypot(x + B / 2 - cam.eye[0], z - B / 2 - cam.eye[2]);
+    if (!seen && !mirrored && dist > 200) continue;
+    if (seen || mirrored) {
+      const model = chain(translate(x, 0, z), I);
+      items.push({ geo: c.road, model, noShadow: true, noMirror: true });
+    }
+    for (const b of c.batches) {
+      // level of detail: small objects and poles disappear with distance
+      if ((b.name === 'minor' && dist > 380) || (b.name === 'poles' && dist > 300)) continue;
+      if (!seen && !mirrored && b.name !== 'major') continue;
+      batches.push({ batch: b.batch, offset, transparent: b.transparent, shadow: (b.name === 'major' || b.name === 'poles') && dist < 250, mirror: mirrored && dist < 330 });
+    }
+  }
+
+  const add = (kind, x, y, z, heading, pitch, color, state, cockpit = false) => {
+    const m = models[kind], base = chain(translate(x - origin[0], y, z - origin[1]), rotY(-heading), rotX(pitch));
+    const body = chain(base, translate(0, state.heave + 0.5, 0), rotZ(state.roll), rotX(state.pitch), translate(0, -0.5, 0));
+    if (cockpit) {
+      items.push({ geo: interior, model: body, paint, noShadow: true, noMirror: true });
+      items.push({ geo: steeringWheel, model: chain(body, translate(-0.36, 0.95, -0.34), rotX(-0.35), rotZ(clamp(-state.steer * 7, -2.4, 2.4))), noShadow: true, noMirror: true });
+      return;
+    }
+    items.push({ geo: m.geo, model: body, paint: color, head: state.head, tail: state.tail });
+    for (const [wx, wz, front] of m.wheels) {
+      items.push({ geo: m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -state.steer : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
+    }
+  };
+
+  const driving = screen === 'drive' || screen === 'pause', on = lightsOn();
+  add('sport', car.x, car.y, car.z, car.heading, Math.atan(car.slope), paint, {
+    heave: car.heave, roll: car.roll, pitch: car.pitch, steer: car.steer, spin: car.wheelAngle,
+    head: on ? 3 : 0.12, tail: car.braking && screen === 'drive' ? 2.4 : car.reverse ? 1.2 : on ? 0.6 : 0.08,
+  }, driving && CAMERAS[settings.camera] === 'Cockpit');
+
+  for (const t of traffic.cars) {
+    const [x, z] = city.warp(t.u, t.v);
+    if (Math.hypot(x - car.x, z - car.z) > 330) continue;
+    const slope = t.curve ? 0 : (city.height(t.axis, t.line, t.p + t.dir) - t.y);
+    add(t.kind, x, t.y, z, city.headingOf(t.du, t.dv, t.u, t.v), Math.atan(slope), t.color, {
+      heave: 0, roll: 0, pitch: 0, steer: 0, spin: t.wheelAngle, head: sky.night > 0.3 ? 3 : 0.12, tail: t.braking ? 2.4 : sky.night > 0.3 ? 0.6 : 0.08,
+    });
+  }
+
+  // Traffic lights at nearby junctions.
+  const [u, v] = plan(), ci = Math.round(u / B), cj = Math.round(v / B);
+  for (let i = ci - 2; i <= ci + 2; i++) for (let j = cj - 2; j <= cj + 2; j++) {
+    const node = city.node(i, j);
+    if (!hasSignal(node)) continue;
+    const wi = (i % 4 === 0 ? 3 : i % 2 === 0 ? 2 : 1) * 3.5 + 1.8, wj = (j % 4 === 0 ? 3 : j % 2 === 0 ? 2 : 1) * 3.5 + 1.8;
+    for (const [du, dv, axis] of [[1, 1, 'v'], [-1, -1, 'v'], [1, -1, 'u'], [-1, 1, 'u']]) {
+      const [x, z] = city.warp(i * B + du * wi, j * B + dv * wj);
+      items.push({ geo: signalGeo[signal(city, i, j, axis, traffic.time)], model: chain(translate(x - origin[0], 4.4, z - origin[1]), scale(0.55, 1, 0.55)), noShadow: true });
+    }
+  }
+  return { items, batches };
+}
+
+function camera(dt, origin) {
+  const driving = screen === 'drive' || screen === 'pause';
+  const aspect = window.innerWidth / window.innerHeight, portrait = aspect < 1;
+  let eye, target, fov = portrait ? 1.25 : 1.02, shift = 0;
+  const turn = Math.atan2(Math.sin(car.heading - camHeading), Math.cos(car.heading - camHeading));
+  camHeading += turn * (1 - Math.exp(-5 * dt));
+  const cx = car.x - origin[0], cz = car.z - origin[1], y = car.y;
+  if (driving) {
+    const cockpit = CAMERAS[settings.camera] === 'Cockpit';
+    const h = cockpit ? car.heading : camHeading, fx = Math.sin(h), fz = -Math.cos(h);
+    const at = (forward, side, up) => [cx + fx * forward - fz * side, y + up + car.slope * forward, cz + fz * forward + fx * side];
+    if (cockpit) {
+      eye = at(-0.12, -0.34, 1.34 + car.heave); target = at(30, -0.34, 1.0 + car.pitch * 20); shift = portrait ? 0.1 : 0.14; fov += 0.08;
+    } else {
+      eye = at(-7.8, 0, car.y < -1 ? 2.7 : 3.2); target = at(7, 0, 1.0); shift = portrait ? 0.08 : 0.4;
+      // keep the camera out of walls when turning at corners
+      const road = city.constrain(...city.unwarp(eye[0] + origin[0], eye[2] + origin[1]), car.y, -2.6);
+      if (road.hit) { const [x, z] = city.warp(road.u, road.v); eye[0] = x - origin[0]; eye[2] = z - origin[1]; }
+    }
+    fov += Math.min(car.v / 66, 1) * 0.12;
+  } else {
+    orbit += dt * 0.14;
+    const d = screen === 'garage' ? 6.6 : 8.4;
+    eye = [cx + Math.sin(orbit) * d, y + (screen === 'garage' ? 1.9 : 2.2), cz + Math.cos(orbit) * d];
+    target = [cx, y + 0.9, cz];
+    if (!portrait) {
+      const right = [Math.cos(orbit), 0, -Math.sin(orbit)], o = screen === 'garage' ? 0 : -2.3;
+      eye[0] += right[0] * o; eye[2] += right[2] * o; target[0] += right[0] * o; target[2] += right[2] * o;
+    } else shift = 0.3;
+  }
+  const projection = perspective(fov, aspect, 0.2, 1500);
+  projection[9] = -shift;
+  const viewProj = mul(projection, lookAt(eye, target));
+  return { eye, viewProj, mirrorViewProj: chain(viewProj, translate(0, 2 * y, 0), scale(1, -1, 1)) };
+}
+
+function frame(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+  last = now;
+  let controls = { throttle: 0 };
+  if (screen !== 'pause') { clock += dt; sky = environment.update(settings, dt); }
+  if (screen === 'drive') {
+    accumulator += dt;
+    while (accumulator >= STEP) { controls = update(STEP); accumulator -= STEP; }
+    traffic.count = trafficCount();
+    draftTimer += dt;
+    if (draftTimer > 2) { draftTimer = 0; saveDraft(); }
+    if ((toastTimer -= dt) <= 0) $('toast').hidden = true;
+  } else if (screen === 'menu' || screen === 'garage' || screen === 'settings') {
+    traffic.time += dt;
+  }
+  if (screen !== 'history' && screen !== 'stats') {
+    stream();
+    const origin = [car.x, car.z], cam = camera(dt, origin);
+    const fx = Math.sin(car.heading), fz = -Math.cos(car.heading), pos = [];
+    for (const side of [-0.65, 0.65]) pos.push(fx * 2.45 - fz * side, car.y + 0.72, fz * 2.45 + fx * side);
+    renderer.render({
+      ...scene(cam, origin), viewProj: cam.viewProj, mirrorViewProj: cam.mirrorViewProj, eye: cam.eye, sky, time: clock, plane: car.y,
+      focus: [fx * 30, car.y, fz * 30],
+      lamps: { pos: new Float32Array(pos), dir: [fx * 0.995, car.slope - 0.1, fz * 0.995], power: lightsOn() ? (sky.night < 0.9 ? 0.4 : 0.8) : 0 },
+    });
+  }
+  if (!$('hud').hidden) {
+    dashboard.draw(car, dt);
+    $('hud-speed').textContent = Math.round(car.v * 3.6);
+    $('hud-distance').textContent = formatDistance(car.distance);
+    $('hud-time').textContent = formatDuration(car.time);
+    if ((mapTimer -= dt) <= 0) {
+      mapTimer = 0.1;
+      const [u, v] = plan();
+      drawMinimap($('minimap'), city, car, [u, v], traffic.cars);
+      $('district').textContent = car.y < -3 ? 'Underground' : car.y > 3 ? 'Skyway' : DISTRICT_NAMES[city.district(Math.floor(u / B), Math.floor(v / B))];
+    }
+  }
+  audio.update(car, controls.throttle, screen === 'drive' && settings.sound);
+  frames++; fpsTime += dt;
+  if (fpsTime >= 1) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
+  requestAnimationFrame(frame);
+}
+
+// Test hook used by the browser tests.
+window.__sim = {
+  get car() { return car; }, get city() { return city; }, get traffic() { return traffic; }, get screen() { return screen; },
+  get fps() { return fps; }, get needle() { return dashboard.shown.speed; }, get chunks() { return chunks.size; }, get stats() { return renderer.stats; },
+  get pooled() { return renderer.pool.length; },
+  teleport(u, v, heading = 0, y = 0) { [car.x, car.z] = city.warp(u, v); car.heading = camHeading = heading; car.y = y; car.v = 0; stream(true); traffic = createTraffic(city, traffic.count, 9, playerState()); },
+};
+
+sky = environment.update(settings, 0);
+resetWorld(city.S >>> 0);
+stream(true);
+show('menu');
+requestAnimationFrame(frame);
