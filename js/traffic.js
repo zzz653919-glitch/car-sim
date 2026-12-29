@@ -13,7 +13,7 @@ export function createTraffic(city, count = 30, seed = 1, player = { u: 1.75, v:
 
 function spawn(t, player, min, max) {
   const r = t.rand, lane = Math.floor(r() * LANES), p = player.v + min + r() * (max - min), u = laneCenter(lane);
-  if (Math.abs(p - player.v) < 30 || t.cars.some((c) => c.lane === lane && Math.abs(c.p - p) < 30)) return;
+  if ((p - player.v < 30 && player.v - p < 110) || t.cars.some((c) => c.lane === lane && Math.abs(c.p - p) < 30)) return;
   let pick = r(), kind = KINDS[0];
   for (const k of KINDS) { pick -= k[2]; if (pick <= 0) { kind = k; break; } }
   const v0 = (kind[1] > 6 ? 50 + r() * 20 : 60 + r() * 60) / 3.6;

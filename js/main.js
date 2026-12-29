@@ -32,6 +32,7 @@ if (settings.camera >= CAMERAS.length) settings.camera = 0;
 let renderer;
 try { renderer = new Renderer($('scene'), adAtlas()); } catch (error) { $('fatal').hidden = false; $('fatal').textContent = `Cannot start 3D graphics: ${error.message}`; throw error; }
 renderer.setQuality(settings.quality);
+renderer.setOptions(settings);
 
 const models = Object.fromEntries(['sport', 'hatch', 'suv', 'truck', 'bus'].map((kind) => {
   const m = vehicleModel(kind);
@@ -95,6 +96,7 @@ function change(key, value) {
   settings[key] = value;
   store.saveSettings(settings);
   if (key === 'quality') { renderer.setQuality(value); stream(true); }
+  if (['reflections', 'shadows', 'textures', 'antialias'].includes(key)) renderer.setOptions(settings);
   if (key === 'traffic') traffic = createTraffic(city, DENSITY[value], 5, playerState());
   if (key === 'headlights') lightsOverride = null;
   if (key === 'time' || key === 'weather') environment.snap();
@@ -181,7 +183,9 @@ function loadChunk(i, j) {
   const parts = [['major', units.box, {}], ['minor', units.box, {}], ['poles', units.pole, {}], ['signs', units.quad, {}], ['holo', units.quad, { transparent: true }]];
   const batches = parts.filter(([name]) => data[name].length).map(([name, geo, opts]) => ({ name, batch: renderer.batch(geo, data[name]), ...opts }));
   const top = batches.length ? 260 : 10;
-  chunks.set(data.key, { i, j, origin: data.origin, road: renderer.upload(data.road), batches, top });
+  const lights = [], d = data.signs;
+  for (let o = 0; o < d.length; o += 20) lights.push({ p: [d[o + 9], d[o + 10] + d[o + 4] / 2, d[o + 11]], color: [d[o + 15], d[o + 16], d[o + 17]] });
+  chunks.set(data.key, { lights, i, j, origin: data.origin, road: renderer.upload(data.road), batches, top });
 }
 /** Keep the chunks around the player loaded. One new chunk per frame unless `all`. */
 function stream(all = false) {
@@ -251,7 +255,17 @@ function scene(cam, origin) {
     });
   }
 
-  return { items, batches };
+  // the nearest signs and headlights feed the volumetric pass
+  const near = [], ax = car.x - origin[0], az = car.z - origin[1];
+  for (const c of chunks.values()) for (const l of c.lights) {
+    const x = l.p[0] + c.origin[0] - origin[0], z = l.p[2] + c.origin[1] - origin[1];
+    near.push({ d: Math.hypot(x - ax, z - az + 30), pos: [x, l.p[1], z, 16], color: l.color });
+  }
+  const beam = (x, z, on) => on && near.push({ d: Math.hypot(x - ax, z - az) - 40, pos: [x, 0.75, z - 2.4, -38], color: [0.75, 0.82, 1] });
+  beam(ax, az, lightsOn());
+  for (const t of traffic.cars) { const x = t.u - origin[0], z = -t.v - origin[1]; if (Math.hypot(x - ax, z - az) < 70) beam(x, z, sky.night > 0.3); }
+  const lights = near.sort((a, b) => a.d - b.d).slice(0, 14);
+  return { items, batches, lights };
 }
 
 function camera(dt, origin) {
@@ -311,7 +325,7 @@ function frame(now) {
     const fx = Math.sin(car.heading), fz = -Math.cos(car.heading), pos = [];
     for (const side of [-0.65, 0.65]) pos.push(fx * 2.45 - fz * side, car.y + 0.72, fz * 2.45 + fx * side);
     renderer.render({
-      ...scene(cam, origin), viewProj: cam.viewProj, mirrorViewProj: cam.mirrorViewProj, eye: cam.eye, sky, time: clock, plane: car.y, origin,
+      ...scene(cam, origin), viewProj: cam.viewProj, mirrorViewProj: cam.mirrorViewProj, eye: cam.eye, sky, time: clock, plane: car.y, origin, fx: { ...settings, volumetric: settings.volumetric !== 'off', motionBlur: settings.motionBlur !== 'off' && screen === 'drive', speed: car.v, car: [car.x - origin[0], car.y + 0.7, car.z - origin[1]], forward: [Math.sin(car.heading), -Math.cos(car.heading)] },
       focus: [fx * 30, car.y, fz * 30],
       lamps: { pos: new Float32Array(pos), dir: [fx * 0.995, car.slope - 0.1, fz * 0.995], power: lightsOn() ? (sky.night < 0.9 ? 0.4 : 0.8) : 0 },
     });

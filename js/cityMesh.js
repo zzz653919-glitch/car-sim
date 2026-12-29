@@ -165,7 +165,10 @@ export function buildChunk(city, ci, cj) {
         put(lists.poles, u, v, y, 0.8, 7, 0.8, [0.1, 0.1, 0.12]);
         put(lists.holo, u, v, y + 7, 20, 20, 1, neon, K.HOLO, neon, pick([0, Math.PI / 2]));
       }
+      if (h > 30) minor(u, v, y + 6, 0.9, 0.9, 0.9, RED, 16, RED); // warning beacon
       for (const [yaw, du, dv] of faces) {
+        const edge = pick(NEON), side = (du ? d : w) / 2; // glowing outline on the corners, some animated
+        for (const e of [-1, 1]) minor(u + du * (w / 2 + 0.1) + (dv ? e * side : 0), v + dv * (d / 2 + 0.1) + (du ? e * side : 0), 4, 0.18, h * 0.55 - 4 > 3 ? h * 0.55 - 4 : 3, 0.18, edge, r() > 0.8 ? 16 : K.NEON, edge);
         const fw = du ? d : w, out = (du ? w : d) / 2 + 0.12;
         const fu = u + du * out, fv = v + dv * out;
         if (r() > (district === 'downtown' ? 0.35 : district === 'commercial' ? 0.15 : 0.75)) {

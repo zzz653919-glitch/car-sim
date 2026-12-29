@@ -5,7 +5,7 @@ import { createMaterials } from './materials.js';
 const COMMON = `#version 300 es
 precision highp float;
 uniform vec3 uSun, uSunColor, uZenith, uHorizon;
-uniform float uNight;
+uniform float uNight, uHDR;
 vec3 sky(vec3 d){
   float h = clamp(d.y, 0.0, 1.0);
   vec3 c = mix(uHorizon, uZenith, pow(h, 0.55));
@@ -14,7 +14,7 @@ vec3 sky(vec3 d){
   if (d.y < 0.0) c = mix(uHorizon, uHorizon * 0.3, clamp(-d.y * 3.0, 0.0, 1.0));
   return c;
 }
-vec3 tone(vec3 c){ c = (c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14); return pow(clamp(c,0.0,1.0), vec3(1.0/2.2)); }
+vec3 tone(vec3 c){ if (uHDR > 0.5) return c; c = (c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14); return pow(clamp(c,0.0,1.0), vec3(1.0/2.2)); }
 `;
 
 const VS = (instanced) => `#version 300 es
@@ -81,6 +81,7 @@ void main(){
   if (kind==1) base = uPaint;
   if (kind==3) emit = vec3(0.85,0.93,1.0) * uHeadGlow;
   if (kind==4) emit = vec3(1.0,0.03,0.06) * uTailGlow;
+  if (kind==16) { emit = vGlow * (step(0.55, fract(uTime*0.6 + vParam.y*7.0))*2.6 + 0.25); base = vGlow*0.05; } // blinking beacons and strips
   if (kind==8) emit = vec3(1.0,0.75,0.42) * uNight * 3.0;
   if (kind==10) { emit = vGlow * (0.45 + 1.5*uNight); base = vGlow*0.1; }
   if (kind==9) { // procedural windows
@@ -212,7 +213,7 @@ void main(){
       vec3 m = textureLod(uMirror, uv, lod).rgb*0.5 + textureLod(uMirror, uv+vec2(0.0,stretch), lod+0.5).rgb*0.25 + textureLod(uMirror, uv-vec2(0.0,stretch), lod+0.5).rgb*0.25;
       vec3 lit = mix(tone(col + emit), m*0.95, clamp(amount, 0.0, 0.85));
       float f = 1.0 - exp(-pow(dist*uFog, 2.0));
-      outColor = vec4(mix(lit, tone(sky(normalize(vec3(-V.x,0.015,-V.z)))), f), 1.0);
+      outColor = vec4(mix(lit, tone(sky(normalize(vec3(-V.x,0.015,-V.z)))), f), 1.0 - uHDR);
       return;
     }
     col += sky(reflect(-V,N)) * amount * 0.6;
@@ -221,12 +222,13 @@ void main(){
   float f = 1.0 - exp(-pow(length(uEye-vPos)*uFog, 2.0));
   if (open > 0.5) col = mix(col, sky(normalize(vec3(-V.x, 0.015, -V.z))), f);
   else col = mix(col, vec3(0.02,0.015,0.05), f);
-  outColor = vec4(tone(col), alpha);
+  float mask = clamp(max(emit.r, max(emit.g, emit.b)) - 0.25, 0.0, 1.0) * (1.0-f); // selective bloom
+  outColor = vec4(tone(col), uHDR > 0.5 ? mask : alpha);
 }`;
 
 const RAIN_VS = `#version 300 es
-uniform mat4 uViewProj; uniform vec3 uEye; uniform float uTime, uCover;
-out float vA;
+uniform mat4 uViewProj; uniform vec3 uEye, uLamp; uniform float uTime, uCover, uNorth;
+out float vA; out vec3 vC;
 float h(float n){ return fract(sin(n*91.7)*43758.5453); }
 void main(){
   int drop = gl_VertexID/2, end = gl_VertexID%2;
@@ -237,30 +239,95 @@ void main(){
   p = mod(p - uEye, box) - box*0.5 + uEye;
   p += float(end) * vec3(0.05, 0.55, 0.03);
   vA = (end==0 ? 0.5 : 0.05) * step(uCover, p.y);
+  float n2 = mod(uNorth - p.z - 8.0 + 16.0, 32.0) - 16.0;
+  vec3 q = vec3(abs(p.x) - 10.9, p.y - 7.0, n2);
+  vC = vec3(0.55,0.65,0.85) + vec3(0.6,0.5,1.4)*40.0/(8.0+dot(q,q)) + vec3(1.0,1.1,1.4)*30.0/(10.0+dot(p-uLamp,p-uLamp));
   gl_Position = uViewProj * vec4(p,1.0);
 }`;
 const RAIN_FS = `#version 300 es
-precision mediump float; in float vA; out vec4 outColor;
-void main(){ outColor = vec4(vec3(0.55,0.65,0.85)*vA, 0.0); }`;
+precision mediump float; in float vA; in vec3 vC; uniform float uGain; out vec4 outColor;
+void main(){ outColor = vec4(vC*vA*uGain, 0.0); }`;
 
 const POST_VS = `#version 300 es
 out vec2 vUv;
 void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); vUv = p; gl_Position = vec4(p*2.0-1.0,0.0,1.0); }`;
-// mode 0: bright pass, 1: blur, 2: composite
+// mode 0: selective bright pass, 1: downsample, 2: upsample, 3: grade + tone map (once)
 const POST_FS = `#version 300 es
-precision mediump float; in vec2 vUv; out vec4 outColor;
-uniform sampler2D uTex, uBloom; uniform vec2 uStep; uniform int uMode; uniform float uStrength;
+precision highp float; in vec2 vUv; out vec4 outColor;
+uniform sampler2D uTex, uBloom; uniform vec2 uStep; uniform int uMode; uniform float uStrength, uExposure, uTime, uThresh;
+uniform sampler2D uDepth; uniform mat4 uInv, uVP; uniform vec3 uCar, uMove;
+vec3 worldAt(vec2 uv){ vec4 w = uInv * vec4(uv*2.0-1.0, texture(uDepth,uv).r*2.0-1.0, 1.0); return w.xyz/w.w; }
+// velocity blur of the static world from the car's real speed; the car and cockpit stay sharp
+vec3 sceneColor(){
+  vec3 c = texture(uTex,vUv).rgb;
+  if (dot(uMove,uMove) < 1e-4) return c;
+  vec3 p = worldAt(vUv);
+  if (distance(p,uCar) < 4.6) return c;
+  vec4 q = uVP * vec4(p + uMove, 1.0); if (q.w <= 0.1) return c;
+  vec2 v = q.xy/q.w*0.5+0.5 - vUv; v *= min(1.0, 0.018/max(length(v), 1e-5));
+  vec3 sum = c; float n = 1.0;
+  for (int i=0;i<8;i++){ vec2 uv = vUv + v*((float(i)+0.5)/8.0 - 0.5);
+    if (distance(worldAt(uv),uCar) > 4.6) { sum += texture(uTex,uv).rgb; n += 1.0; } }
+  return sum/n;
+}
 void main(){
-  if (uMode==0) { vec3 c = texture(uTex,vUv).rgb; float m = max(c.r,max(c.g,c.b)); outColor = vec4(c*smoothstep(0.65,1.0,m)*0.85,1.0); return; }
-  if (uMode==1) {
-    vec3 c = texture(uTex,vUv).rgb*0.227;
-    float w[4] = float[](0.194,0.121,0.054,0.016);
-    for(int i=0;i<4;i++){ vec2 o = uStep*float(i+1)*1.4; c += (texture(uTex,vUv+o).rgb + texture(uTex,vUv-o).rgb)*w[i]; }
-    outColor = vec4(c,1.0); return;
+  if (uMode < 3) {
+    vec4 s = 0.25*(texture(uTex,vUv+uStep*vec2(-1,-1)) + texture(uTex,vUv+uStep*vec2(1,-1)) + texture(uTex,vUv+uStep*vec2(-1,1)) + texture(uTex,vUv+uStep));
+    if (uMode==0) { float l = dot(s.rgb, vec3(0.2126,0.7152,0.0722)); s.rgb *= max(s.a, smoothstep(uThresh, uThresh+1.3, l)); s.rgb = min(s.rgb, vec3(6.0)); }
+    outColor = vec4(s.rgb * (uMode==2 ? uStrength : 1.0), 1.0); return;
   }
-  vec3 c = texture(uTex,vUv).rgb + texture(uBloom,vUv).rgb*uStrength;
-  outColor = vec4(c,1.0);
+  vec3 c = (sceneColor() + texture(uBloom,vUv).rgb*uStrength) * uExposure;
+  float l = dot(c, vec3(0.2126,0.7152,0.0722));
+  c = mix(vec3(l), c, 1.12);                                              // saturation
+  c *= mix(vec3(0.86,0.9,1.18), vec3(1.08,0.99,0.94), smoothstep(0.02,0.6,l)); // blue shadows, warm highlights
+  c = clamp((c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14), 0.0, 1.0);
+  c *= 1.0 - 0.28*smoothstep(0.35, 0.8, length(vUv-0.5));
+  outColor = vec4(pow(c, vec3(1.0/2.2)) + (fract(sin(dot(vUv,vec2(12.9,78.2)) + uTime)*43758.5) - 0.5)/255.0, 1.0);
 }`;
+// ray-marched single scattering at reduced resolution; rays stop at the depth buffer
+const VOL_FS = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 outColor;
+uniform sampler2D uDepth; uniform mat4 uInv; uniform vec3 uEye, uDir; uniform vec2 uOrigin;
+uniform vec4 uPos[14]; uniform vec3 uCol[14]; uniform int uCount, uSteps; uniform float uTime, uDensity, uNight;
+float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
+void main(){
+  vec4 w = uInv * vec4(vUv*2.0-1.0, texture(uDepth,vUv).r*2.0-1.0, 1.0);
+  vec3 ray = w.xyz/w.w - uEye; float len = length(ray); vec3 rd = ray/len; len = min(len, 110.0);
+  float t = fract(52.98*fract(dot(gl_FragCoord.xy, vec2(0.0671,0.00584)))), prev = 0.0, trans = 1.0;
+  vec3 sum = vec3(0);
+  for (int i=0;i<uSteps;i++){
+    float f = (float(i)+t)/float(uSteps), d = f*f*len, ds = d - prev; prev = d; // finer steps near the camera
+    vec3 p = uEye + rd*d;
+    float north = -(p.z + uOrigin.y), x = p.x + uOrigin.x;
+    float bank = noise(vec2(x*0.06, north*0.025 - uTime*0.12)); // drifting fog banks
+    float dens = uDensity * (0.35 + 1.6*exp(-max(p.y,0.0)/5.0)*bank*bank) * exp(-max(p.y-25.0,0.0)/30.0);
+    // street lamp shafts, one pair every 32 m
+    float cell = floor((north-8.0)/32.0 + 0.5), lz = cell*32.0 + 8.0;
+    vec3 q = vec3(abs(x) - 10.9, p.y - 7.3, north - lz);
+    float r2 = dot(q,q), cone = smoothstep(0.72, 0.96, -q.y*inversesqrt(r2+0.01));
+    vec3 L = (mod(floor(lz/160.0),2.0) < 0.5 ? vec3(0.1,0.7,1.0) : vec3(1.0,0.12,0.55)) * cone * cone * 140.0/(5.0+r2);
+    // sweeping rooftop searchlights
+    float sc = floor(north/96.0), side = mod(sc,2.0)*2.0-1.0;
+    vec3 base = vec3(side*24.0, 2.0, (sc+0.5)*96.0), axis = normalize(vec3(-side*0.45 + 0.25*sin(uTime*0.5+sc), 1.0, 0.35*sin(uTime*0.33+sc*2.0)));
+    vec3 b = vec3(x, p.y, north) - base; float al = dot(b, axis);
+    if (al > 0.0) L += mix(vec3(0.5,0.25,1.0), vec3(0.2,0.8,1.0), h(vec2(sc,3.0))) * exp(-dot(b-axis*al, b-axis*al)/(1.0+al*0.12)) * exp(-al/60.0) * 3.0;
+    for (int k=0;k<uCount;k++){ // signs (omni, short range) and vehicle headlights (cones)
+      vec3 v = p - uPos[k].xyz; float m = dot(v,v), range = abs(uPos[k].w);
+      if (m > range*range) continue;
+      float fall = 1.0 - m/(range*range); fall *= fall;
+      if (uPos[k].w < 0.0) L += uCol[k] * fall * smoothstep(0.93, 0.992, dot(v*inversesqrt(m+0.01), uDir)) * 0.7;
+      else L += uCol[k] * fall * 1.6/(3.0+m*0.2);
+    }
+    sum += L * dens * ds * trans * uNight;
+    trans *= exp(-dens*ds*0.3);
+  }
+  outColor = vec4(sum, 1.0);
+}`;
+const ADD_FS = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex; uniform vec2 uStep;
+void main(){ vec3 c = vec3(0); for(int x=0;x<4;x++) for(int y=0;y<4;y++) c += texture(uTex, vUv + (vec2(x,y)-1.5)*uStep).rgb; outColor = vec4(c/16.0, 0.0); }`;
 
 const SHADOW_VS = (instanced) => `#version 300 es
 layout(location=0) in vec3 aPos; uniform mat4 uViewProj;
@@ -279,7 +346,7 @@ void main(){
   vec3 d = normalize(w.xyz/w.w - uEye);
   vec3 c = sky(d);
   if (uNight > 0.8 && d.y > 0.05) { vec2 g = floor(vec2(atan(d.z,d.x)*260.0, d.y*260.0)); c += vec3(step(0.9975, hash(g))*0.5); }
-  outColor = vec4(tone(c),1.0);
+  outColor = vec4(tone(c), 1.0 - uHDR);
 }`;
 
 export class Renderer {
@@ -287,6 +354,8 @@ export class Renderer {
     const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 is not available in this browser.');
     this.gl = gl;
+    this.hdr = !!gl.getExtension('EXT_color_buffer_float');
+    this.scale = 1; this.last = 0; this.frameMs = 16;
     this.canvas = canvas;
     this.main = this.program(VS(false), FS);
     this.inst = this.program(VS(true), FS);
@@ -295,6 +364,8 @@ export class Renderer {
     this.skyProg = this.program(SKY_VS, SKY_FS);
     this.rain = this.program(RAIN_VS, RAIN_FS);
     this.post = this.program(POST_VS, POST_FS);
+    this.vol = this.program(POST_VS, VOL_FS);
+    this.add = this.program(POST_VS, ADD_FS);
     this.emptyVao = gl.createVertexArray();
     this.pool = []; // recycled instance buffers
     this.targets = [];
@@ -306,13 +377,17 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     this.setQuality('high');
   }
+  setOptions(o) {
+    this.opts = { ...o };
+    this.setQuality(this.quality);
+  }
   setQuality(q) {
     const gl = this.gl;
     this.quality = q;
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, q === 'ultra' ? 2 : q === 'high' ? 1.5 : q === 'medium' ? 1 : 0.7);
-    const texSize = q === 'ultra' ? 1024 : q === 'low' ? 128 : q === 'medium' ? 256 : 512;
+    const texSize = this.opts?.textures === 'low' ? 128 : this.opts?.textures === 'high' ? 1024 : q === 'ultra' ? 1024 : q === 'low' ? 128 : q === 'medium' ? 256 : 512;
     if (texSize !== this.texSize) { this.materials?.dispose(); this.materials = createMaterials(gl, texSize); this.texSize = texSize; }
-    this.shadowSize = q === 'ultra' ? 4096 : q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
+    this.shadowSize = this.opts?.shadows === 'low' ? 512 : this.opts?.shadows === 'high' ? 4096 : q === 'ultra' ? 4096 : q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
     if (this.shadowTex) { gl.deleteTexture(this.shadowTex); gl.deleteFramebuffer(this.shadowFbo); }
     this.shadowTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
@@ -386,11 +461,11 @@ export class Renderer {
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, r);
       t.buffers.push(r);
     };
-    if (samples) renderbuffer(gl.RGBA8, gl.COLOR_ATTACHMENT0);
+    if (samples) renderbuffer(this.hdr ? gl.RGBA16F : gl.RGBA8, gl.COLOR_ATTACHMENT0);
     else {
       t.tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      gl.texStorage2D(gl.TEXTURE_2D, mips ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, gl.RGBA8, w, h);
+      gl.texStorage2D(gl.TEXTURE_2D, mips ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, this.hdr ? gl.RGBA16F : gl.RGBA8, w, h);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -404,14 +479,25 @@ export class Renderer {
     const gl = this.gl;
     if (this.size === `${w}x${h}`) return;
     this.size = `${w}x${h}`;
-    for (const t of this.targets) { gl.deleteFramebuffer(t.fbo); if (t.tex) gl.deleteTexture(t.tex); t.buffers.forEach((r) => gl.deleteRenderbuffer(r)); }
+    for (const t of this.targets) { gl.deleteFramebuffer(t.fbo); if (t.tex) gl.deleteTexture(t.tex); if (t.depth) gl.deleteTexture(t.depth); t.buffers.forEach((r) => gl.deleteRenderbuffer(r)); }
     this.targets = [];
-    const samples = Math.min(this.quality === 'high' || this.quality === 'ultra' ? 4 : 2, gl.getParameter(gl.MAX_SAMPLES));
+    const aa = this.opts?.antialias, samples = aa === 'off' ? 0 : Math.min(aa === '4' ? 4 : this.quality === 'high' || this.quality === 'ultra' ? 4 : 2, gl.getParameter(gl.MAX_SAMPLES));
     const q = (n) => Math.max(1, Math.round(n));
-    this.msaa = this.quality === 'low' ? null : this.target(w, h, { depth: true, samples });
-    this.resolve = this.quality === 'low' ? null : this.target(w, h);
-    this.blurA = this.quality === 'low' ? null : this.target(q(w / 4), q(h / 4));
-    this.blurB = this.quality === 'low' ? null : this.target(q(w / 4), q(h / 4));
+    const post = this.hdr && this.quality !== 'low';
+    this.msaa = post ? this.target(w, h, { depth: true, samples }) : null;
+    this.resolve = post ? this.target(w, h) : null;
+    if (post) {
+      const t = this.resolve; t.depth = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t.depth);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t.depth, 0);
+    }
+    const vs = this.quality === 'ultra' || this.quality === 'high' ? 0.5 : 0.25;
+    this.volume = post ? this.target(q(w * vs), q(h * vs)) : null;
+    const levels = post ? { medium: 3, high: 5, ultra: 6 }[this.quality] : 0;
+    this.bloom = Array.from({ length: levels }, (_, i) => this.target(q(w / 2 ** (i + 1)), q(h / 2 ** (i + 1))));
     const scale = { medium: 0.35, high: 0.5, ultra: 0.75 }[this.quality];
     this.mirror = this.quality === 'low' ? null : this.target(q(w * scale), q(h * scale), { depth: true, mips: true });
     this.captured = null; // view of the last mirror render
@@ -421,13 +507,16 @@ export class Renderer {
    * items: single meshes {geo, model, paint?, tail?, head?, noShadow?}
    * batches: instanced {batch, offset, shadow?, transparent?, mirror?}
    */
-  render({ items, batches, viewProj, mirrorViewProj, eye, focus, sky, lamps, time, plane, origin }) {
+  render({ items, batches, viewProj, mirrorViewProj, eye, focus, sky, lamps, time, plane, origin, lights = [], fx = { bloom: true, volumetric: true } }) {
     const gl = this.gl, c = this.canvas;
-    const w = Math.max(1, Math.round(c.clientWidth * this.pixelRatio)), h = Math.max(1, Math.round(c.clientHeight * this.pixelRatio));
+    const now = performance.now(), ms = now - this.last; this.last = now; // dynamic resolution
+    if (ms < 200) this.frameMs += (ms - this.frameMs) * 0.05;
+    if ((this.frame || 0) % 120 === 119) this.scale = Math.min(1, Math.max(0.6, this.scale + (this.frameMs > 22 ? -0.1 : this.frameMs < 17.5 ? 0.1 : 0)));
+    const w = Math.max(1, Math.round(c.clientWidth * this.pixelRatio * this.scale)), h = Math.max(1, Math.round(c.clientHeight * this.pixelRatio * this.scale));
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     this.resize(w, h);
     this.stats = { draws: 0, instances: 0 };
-    const sunny = sky.night < 0.9 && sky.rain < 0.3;
+    const sunny = sky.night < 0.9 && sky.rain < 0.3 && this.opts?.shadows !== 'off';
     const S = 70, lightEye = [focus[0] + sky.sun[0] * 200, sky.sun[1] * 200 + focus[1], focus[2] + sky.sun[2] * 200];
     const lightVP = mul(ortho(-S, S, -S, S, 1, 500), lookAt(lightEye, focus));
     const drawItem = (it) => { gl.bindVertexArray(it.geo.vao); gl.drawArrays(gl.TRIANGLES, 0, it.geo.count); this.stats.draws++; };
@@ -453,7 +542,7 @@ export class Renderer {
       gl.useProgram(P.p);
       gl.uniform3fv(P.u('uSun'), sky.sun); gl.uniform3fv(P.u('uSunColor'), sky.sunColor);
       gl.uniform3fv(P.u('uZenith'), sky.zenith); gl.uniform3fv(P.u('uHorizon'), sky.horizon);
-      gl.uniform1f(P.u('uNight'), sky.night); gl.uniform3fv(P.u('uEye'), camera);
+      gl.uniform1f(P.u('uNight'), sky.night); gl.uniform3fv(P.u('uEye'), camera); gl.uniform1f(P.u('uHDR'), this.msaa ? 1 : 0);
     };
     const scene = (target, vp, camera, mirrored) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
@@ -463,6 +552,8 @@ export class Renderer {
         common(P, camera);
         gl.uniform3fv(P.u('uAmbient'), sky.ambient);
         gl.uniform1f(P.u('uFog'), sky.fog);
+        gl.uniform1f(P.u('uFogDensity'), sky.fog / 0.0036);
+        gl.uniform1f(P.u('uScatter'), this.msaa && !mirrored ? 0.12 : 0);
         gl.uniform1f(P.u('uShadowTexel'), 1 / this.shadowSize);
         gl.uniform1f(P.u('uShadowOn'), sunny && !mirrored ? 1 : 0);
         gl.uniform3fv(P.u('uLampPos'), lamps.pos);
@@ -519,6 +610,9 @@ export class Renderer {
       for (const b of batches) if (b.transparent && (!mirrored || b.mirror)) { gl.uniform3fv(this.inst.u('uOffset'), b.offset); drawBatch(b); }
       if (!mirrored && sky.rain > 0.02) {
         gl.useProgram(this.rain.p);
+        gl.uniform1f(this.rain.u('uNorth'), -(origin[1] % 3200));
+        gl.uniform3f(this.rain.u('uLamp'), lamps.pos[0] + lamps.dir[0]*7, lamps.pos[1], lamps.pos[2] + lamps.dir[2]*7);
+        gl.uniform1f(this.rain.u('uGain'), this.msaa ? 0.45 : 1);
         gl.uniformMatrix4fv(this.rain.u('uViewProj'), false, vp);
         gl.uniform3fv(this.rain.u('uEye'), camera);
         gl.uniform1f(this.rain.u('uTime'), time);
@@ -530,7 +624,7 @@ export class Renderer {
       gl.disable(gl.BLEND);
     };
 
-    if (!this.mirror || sky.wet <= 0.05) this.captured = null;
+    if (!this.mirror || sky.wet <= 0.05 || this.opts?.reflections === 'off') this.captured = null;
     else if (!this.captured || this.quality === 'ultra' || this.frame % 2 === 0) { // shared mirror, half rate below Ultra
       scene(this.mirror, mirrorViewProj, [eye[0], 2 * plane - eye[1], eye[2]], true);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.mirror.tex); gl.generateMipmap(gl.TEXTURE_2D);
@@ -541,26 +635,62 @@ export class Renderer {
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msaa.fbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.resolve.fbo);
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(this.post.p);
     gl.bindVertexArray(this.emptyVao);
     gl.uniform1i(this.post.u('uTex'), 0);
     gl.uniform1i(this.post.u('uBloom'), 1);
-    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
-    const pass = (mode, src, dst, step = [0, 0]) => {
+    for (const unit of [gl.TEXTURE1, gl.TEXTURE2]) { gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, null); }
+    const level = (v, a, b, c) => (v === 'low' ? a : v === 'high' || v === 'strong' ? c : b);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.resolve.depth);
+    gl.uniform1i(this.post.u('uDepth'), 2);
+    gl.uniform1f(this.post.u('uThresh'), level(fx.bloomThreshold, 0.6, 0.9, 1.6));
+    const v = fx.motionBlur ? Math.min(1, Math.max(0, (fx.speed * 3.6 - 40) / 160)) : 0, shutter = fx.speed * v * v * (3 - 2 * v) * 0.013;
+    gl.uniformMatrix4fv(this.post.u('uInv'), false, invert(viewProj));
+    gl.uniformMatrix4fv(this.post.u('uVP'), false, viewProj);
+    gl.uniform3fv(this.post.u('uCar'), fx.car);
+    gl.uniform3f(this.post.u('uMove'), fx.forward[0] * shutter, 0, fx.forward[1] * shutter);
+    const pass = (mode, src, dst, bloom = null) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fbo : null);
       gl.viewport(0, 0, dst ? dst.w : w, dst ? dst.h : h);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, mode === 2 ? this.blurA.tex : null);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bloom);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.tex);
       gl.uniform1i(this.post.u('uMode'), mode);
-      gl.uniform2f(this.post.u('uStep'), step[0], step[1]);
-      gl.uniform1f(this.post.u('uStrength'), 0.35 + 0.65 * sky.night);
+      gl.uniform2f(this.post.u('uStep'), 0.75 / src.w, 0.75 / src.h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
-    pass(0, this.resolve, this.blurA);
-    pass(1, this.blurA, this.blurB, [1 / this.blurA.w, 0]);
-    pass(1, this.blurB, this.blurA, [0, 1 / this.blurA.h]);
-    pass(2, this.resolve, null);
+    if (fx.volumetric && sky.night > 0.05) {
+      gl.useProgram(this.vol.p);
+      const u = (n) => this.vol.u(n), list = lights.slice(0, 14);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.volume.fbo); gl.viewport(0, 0, this.volume.w, this.volume.h);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.resolve.depth);
+      gl.uniform1i(u('uDepth'), 0);
+      gl.uniformMatrix4fv(u('uInv'), false, invert(viewProj));
+      gl.uniform3fv(u('uEye'), eye); gl.uniform3fv(u('uDir'), lamps.dir);
+      gl.uniform2f(u('uOrigin'), origin[0], origin[1] % 4800);
+      gl.uniform1i(u('uCount'), list.length);
+      if (list.length) { gl.uniform4fv(u('uPos'), list.flatMap((l) => l.pos)); gl.uniform3fv(u('uCol'), list.flatMap((l) => l.color)); }
+      gl.uniform1i(u('uSteps'), { medium: 14, high: 24, ultra: 36 }[this.quality]);
+      gl.uniform1f(u('uTime'), time % 1000); gl.uniform1f(u('uNight'), sky.night);
+      gl.uniform1f(u('uDensity'), 0.004 + sky.fog * 1.8);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.useProgram(this.add.p);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolve.fbo); gl.viewport(0, 0, w, h);
+      gl.bindTexture(gl.TEXTURE_2D, this.volume.tex);
+      gl.uniform1i(this.add.u('uTex'), 0); gl.uniform2f(this.add.u('uStep'), 1 / this.volume.w, 1 / this.volume.h);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND);
+      gl.useProgram(this.post.p);
+    }
+    const B = this.bloom;
+    B.forEach((t, i) => pass(i ? 1 : 0, i ? B[i - 1] : this.resolve, t));
+    gl.uniform1f(this.post.u('uStrength'), level(fx.bloomRadius, 0.5, 0.75, 0.95));
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    for (let i = B.length - 1; i > 0; i--) pass(2, B[i], B[i - 1]);
+    gl.disable(gl.BLEND);
+    gl.uniform1f(this.post.u('uStrength'), ({ off: 0, low: 0.55, strong: 1.6 }[fx.bloom] ?? 1) * (0.08 + 0.17 * sky.night));
+    gl.uniform1f(this.post.u('uExposure'), 0.92 - 0.1 * (1 - sky.night));
+    gl.uniform1f(this.post.u('uTime'), time % 10);
+    pass(3, this.resolve, null, B[0].tex);
   }
 }

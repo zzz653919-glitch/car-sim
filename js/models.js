@@ -113,6 +113,47 @@ function carBody(mesh, S) {
   mesh.box(0, 0.45, -L - 0.035, 0.46, 0.11, 0.02, PLATE);
 }
 
+/** Extra hard-surface parts for the player's car. */
+function sportDetail(mesh, S) {
+  const L = S.length / 2, at = (k, z) => curve(S[k], z), nose = at('belt', -L), tail = at('belt', L), wf = at('half', -L), wr = at('half', L);
+  const tube = (x, y, z, r, len, m) => { for (let i = 0; i < 16; i++) { // exhaust pipe along z
+    const P = (j, k, d) => [x + Math.cos(j / 16 * 6.2832) * k, y + Math.sin(j / 16 * 6.2832) * k, z + d];
+    mesh.quad(P(i, r, 0), P(i + 1, r, 0), P(i + 1, r, len), P(i, r, len), m);
+    mesh.quad(P(i, r, len), P(i + 1, r, len), P(i + 1, r * 0.72, len), P(i, r * 0.72, len), m);
+    mesh.quad(P(i, r * 0.72, len), P(i + 1, r * 0.72, len), P(i + 1, 0, 0.02), P(i, 0, 0.02), BLACK);
+  } };
+  for (let i = 0; i < 4; i++) mesh.box(0, nose - 0.32 + i * 0.05, -L - 0.04, wf * 0.95, 0.012, 0.012, CHROME); // front grille slats
+  for (let i = -6; i <= 6; i++) mesh.box(i * wf * 0.07, nose - 0.245, -L - 0.038, 0.01, 0.18, 0.01, TRIM);
+  mesh.box(0, 0.24, -L + 0.02, wf * 1.9, 0.035, 0.26, BLACK); // splitter
+  for (let i = -3; i <= 3; i++) mesh.box(i * 0.19, 0.27, L - 0.02, 0.025, 0.12, 0.22, TRIM); // diffuser fins
+  for (const s of [-1, 1]) {
+    for (const [z, y, w] of [[-L - 0.012, nose - 0.08, wf], [L + 0.012, tail - 0.13, wr]]) { // lamp housings
+      const x = s * w * 0.66, hw = z < 0 ? 0.19 : 0.23;
+      for (const dy of [-0.07, 0.07]) mesh.box(x, y + dy, z, hw * 2, 0.022, 0.085, BLACK);
+      for (const dx of [-hw, hw]) mesh.box(x + dx, y, z, 0.022, 0.16, 0.085, CHROME);
+    }
+    mesh.box(s * wf * 0.72, 0.42, -L - 0.01, 0.26, 0.13, 0.05, BLACK); // brake ducts
+    for (let i = 0; i < 3; i++) mesh.box(s * wf * 0.72, 0.385 + i * 0.035, -L - 0.04, 0.24, 0.008, 0.01, TRIM);
+    for (let i = 0; i < 3; i++) { // fender vents and hood louvres
+      const z = S.axleF + 0.5 + i * 0.07;
+      mesh.box(s * at('half', z) * 1.012, at('belt', z) - 0.24, z, 0.018, 0.16, 0.028, BLACK);
+      const hz = -1.55 + i * 0.12;
+      mesh.box(s * 0.42, at('belt', hz) + 0.032, hz, 0.26, 0.012, 0.045, BLACK);
+    }
+    for (const z of [-0.62, 0.42, 1.22]) { // door panel gaps
+      const b = at('belt', z);
+      mesh.box(s * at('half', z) * 1.012, b - 0.28, z, 0.008, 0.46, 0.012, BLACK);
+    }
+    for (let i = 0; i < 24; i++) { const z = -1.9 + i * 0.16; mesh.box(s * at('half', z) * 0.802, at('belt', z) + 0.004, z, 0.01, 0.008, 0.165, BLACK); } // hood and deck seams
+    mesh.box(s * 0.5, tail + 0.08, L - 0.2, 0.05, 0.16, 0.1, TRIM); // spoiler struts
+    for (const dx of [0.47, 0.65]) tube(s * dx, 0.34, L - 0.06, 0.07, 0.14, CHROME);
+    for (const z of [S.axleF, S.axleR]) mesh.box(s * (S.width / 2 - 0.085), S.wheelR + 0.09, z + 0.14, 0.07, 0.11, 0.16, { c: [0.6, 0.02, 0.02], r: 0.3, m: 0.4 }); // calipers
+  }
+  mesh.box(0, tail + 0.17, L - 0.16, wr * 1.9, 0.03, 0.24, PAINT); // wing
+  mesh.box(0, at('roof', 0.95) + 0.09, 0.95, 0.05, 0.11, 0.24, BLACK); // shark-fin antenna
+  for (let i = 0; i < 4; i++) { const z = 1.98 + i * 0.07; mesh.box(0, at('belt', z) + 0.038, z, 0.62, 0.012, 0.028, BLACK); } // engine deck vents
+}
+
 function boxVehicle(mesh, kind) {
   if (kind === 'truck') {
     const BOX = { c: [0.75, 0.76, 0.78], r: 0.6, m: 0.1 };
@@ -151,10 +192,10 @@ export function wheelMesh(radius, width = 0.25) {
   band(w * 0.9, radius * 0.63, -w * 0.4, radius * 0.6, TRIM); // barrel
   band(-w * 0.1, radius * 0.5, -w * 0.1, 0, { c: [0.25, 0.25, 0.26], r: 0.4, m: 0.8 }); // brake disc
   band(-w, radius * 0.68, -w * 0.5, 0, BLACK);
-  for (let s = 0; s < 5; s++) { // spokes
-    const a = (s / 5) * Math.PI * 2;
+  for (let s = 0; s < 10; s++) { // five twin spokes
+    const a = (Math.floor(s / 2) / 5) * Math.PI * 2 + (s % 2 ? 0.17 : -0.17);
     const Q = (x, r, off) => [x, Math.cos(a + off) * r, Math.sin(a + off) * r];
-    mesh.quad(Q(w * 0.9, 0.05, -0.55), Q(w * 0.78, radius * 0.64, -0.1), Q(w * 0.78, radius * 0.64, 0.1), Q(w * 0.9, 0.05, 0.55), CHROME);
+    mesh.quad(Q(w * 0.9, 0.05, -0.3), Q(w * 0.78, radius * 0.64, -0.055), Q(w * 0.78, radius * 0.64, 0.055), Q(w * 0.9, 0.05, 0.3), CHROME);
   }
   band(w * 0.96, 0, w * 0.9, radius * 0.17, CHROME);
   return mesh;
@@ -165,6 +206,7 @@ export function vehicleModel(kind) {
   if (STYLES[kind]) {
     const S = STYLES[kind];
     carBody(mesh, S);
+    if (kind === 'sport') sportDetail(mesh, S);
     const x = S.width / 2 - 0.11;
     return { mesh, length: S.length, width: S.width, wheelR: S.wheelR, wheels: [[-x, S.axleF, 1], [x, S.axleF, 1], [-x, S.axleR, 0], [x, S.axleR, 0]] };
   }

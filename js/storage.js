@@ -2,7 +2,7 @@
 const HISTORY = 'roadsim.history.v1', DRAFT = 'roadsim.draft.v1', SETTINGS = 'roadsim.settings.v1';
 export const MIN_DISTANCE = 10; // metres: shorter drives are not recorded
 
-export const DEFAULTS = { time: 'night', weather: 'rain', seed: 'neon', traffic: 'medium', quality: 'high', sound: true, laneAssist: true, headlights: 'auto', camera: 0, paint: 0 };
+export const DEFAULTS = { time: 'night', weather: 'rain', seed: 'neon', traffic: 'medium', quality: 'high', bloom: 'on', volumetric: 'on', bloomThreshold: 'on', bloomRadius: 'on', reflections: 'on', motionBlur: 'on', shadows: 'auto', textures: 'auto', antialias: 'auto', sound: true, laneAssist: true, headlights: 'auto', camera: 0, paint: 0 };
 
 const valid = (r) => r && typeof r.id === 'string' && ['start', 'end', 'distance', 'maxSpeed', 'avgSpeed', 'duration'].every((k) => Number.isFinite(r[k]));
 
