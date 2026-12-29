@@ -16,7 +16,7 @@ import { Mesh, K } from './geometry.js';
 import { $, PAINTS, renderHistory, renderStats, renderSettings, renderGarage, confirmDialog } from './ui.js';
 import { chain, translate, scale, rotX, rotY, rotZ, perspective, lookAt, mul, damp, clamp } from './math.js';
 
-const DENSITY = { off: 0, light: 16, medium: 32, heavy: 48 };
+const DENSITY = { off: 0, light: 9, medium: 16, heavy: 24 };
 const DISTRICT_TRAFFIC = { downtown: 1.15, commercial: 1.25, residential: 0.7, industrial: 0.85 };
 const CAMERAS = ['Third person', 'Cockpit'];
 const RADIUS = { low: 2, medium: 3, high: 4, ultra: 4 };

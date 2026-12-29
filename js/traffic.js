@@ -11,12 +11,17 @@ export function createTraffic(city, count = 30, seed = 1, player = { u: 1.75, v:
   return t;
 }
 
+export const SPACING = { sameLane: 70, window: 35, playerAhead: 180, playerBehind: 120 };
+const abreast = (cars, p, range, self) => cars.filter((c) => c !== self && Math.abs(c.p - p) < range).length;
+
 function spawn(t, player, min, max) {
   const r = t.rand, lane = Math.floor(r() * LANES), p = player.v + min + r() * (max - min), u = laneCenter(lane);
-  if ((p - player.v < 30 && player.v - p < 110) || t.cars.some((c) => c.lane === lane && Math.abs(c.p - p) < 30)) return;
+  // never close to the player, never bumper to bumper, never more than two side by side
+  if (p - player.v < (min > 0 ? SPACING.playerAhead : 45) && player.v - p < SPACING.playerBehind) return;
+  if (t.cars.some((c) => c.lane === lane && Math.abs(c.p - p) < SPACING.sameLane) || abreast(t.cars, p, SPACING.window) > 1) return;
   let pick = r(), kind = KINDS[0];
   for (const k of KINDS) { pick -= k[2]; if (pick <= 0) { kind = k; break; } }
-  const v0 = (kind[1] > 6 ? 50 + r() * 20 : 60 + r() * 60) / 3.6;
+  const v0 = (kind[1] > 6 ? 45 + r() * 20 : 50 + r() * 65) / 3.6;
   t.cars.push({ kind: kind[0], length: kind[1], color: COLORS[Math.floor(r() * COLORS.length)], lane, p, u, v: p, y: 0, du: 0, dv: 1,
     v0, speed: v0 * 0.9, a: 0, cooldown: 2 + r() * 5, braking: false, wheelAngle: 0 });
 }
@@ -59,10 +64,14 @@ export function stepTraffic(t, player, dt) {
   for (const c of t.cars) {
     const ahead = lead(c, c.u);
     c.a = idm(c.speed, c.v0, ahead.gap, ahead.speed);
+    // a third car drawing level would form a wall: the one behind eases off
+    const beside = t.cars.filter((o) => o !== c && o.p >= c.p && o.p - c.p < 30);
+    if (beside.length > 1 && c.p > player.v - 20) c.a = Math.min(c.a, c.speed > 8 ? -1.5 : 0);
     c.braking = c.a < -1.2;
     c.cooldown -= dt;
     if (c.a < -0.3 && c.cooldown <= 0) {
-      const lane = [c.lane - 1, c.lane + 1].find((l) => l >= 0 && l < LANES && !objects.some((o) => o !== c && Math.abs(o.u - laneCenter(l)) < 2.4 && o.p - c.p < 25 && c.p - o.p < 18 + Math.max(0, o.speed - c.speed) * 2.5));
+      const lane = [c.lane - 1, c.lane + 1].find((l) => l >= 0 && l < LANES && !(Math.abs(laneCenter(l) - me.u) < 2.4 && c.p > me.p - 25 && c.p - me.p < 60 + Math.max(0, me.speed - c.speed) * 4) && // never cut in front of the player
+        !objects.some((o) => o !== c && Math.abs(o.u - laneCenter(l)) < 2.4 && o.p - c.p < 25 && c.p - o.p < 18 + Math.max(0, o.speed - c.speed) * 2.5));
       if (lane !== undefined) c.lane = lane;
       c.cooldown = 3;
     }
@@ -77,8 +86,8 @@ export function stepTraffic(t, player, dt) {
     c.du = move ? side / l : 0; c.dv = move ? move / l : 1;
     c.wheelAngle = (c.wheelAngle + move / 0.34) % (Math.PI * 2);
   }
-  t.cars = t.cars.filter((c) => c.p > player.v - 150 && c.p < player.v + 450);
-  if (t.cars.length < t.count) me.speed > 20 ? spawn(t, player, 200, 440) : spawn(t, player, -140, 440);
+  t.cars = t.cars.filter((c) => c.p > player.v - 130 && c.p < player.v + 450);
+  if (t.cars.length < t.count) me.speed > 15 ? spawn(t, player, 180, 440) : spawn(t, player, -129, 440);
 }
 
 /**

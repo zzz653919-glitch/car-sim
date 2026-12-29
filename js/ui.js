@@ -56,7 +56,7 @@ export function renderStats(store) {
 const OPTIONS = [
   ['time', 'Time of day', [['night', 'Night'], ['sunset', 'Sunset'], ['sunrise', 'Sunrise'], ['auto', 'Cycle']]],
   ['weather', 'Weather', [['clear', 'Clear'], ['rain', 'Rain'], ['storm', 'Heavy rain'], ['fog', 'Fog'], ['auto', 'Cycle']]],
-  ['traffic', 'Traffic', [['off', 'None'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy']]],
+  ['traffic', 'Traffic', [['off', 'None'], ['light', 'Low'], ['medium', 'Medium'], ['heavy', 'High']]],
   ['bloom', 'Bloom strength', [['off', 'Off'], ['low', 'Low'], ['on', 'Normal'], ['strong', 'Strong']]],
   ['bloomThreshold', 'Bloom threshold', [['low', 'Low'], ['on', 'Normal'], ['high', 'High']]],
   ['bloomRadius', 'Bloom radius', [['low', 'Tight'], ['on', 'Normal'], ['high', 'Wide']]],

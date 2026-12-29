@@ -81,3 +81,20 @@ test('steering: progressive, returns to centre, calmer at speed, Ackermann', () 
   const [l, r] = ackermann(0.3);
   assert.ok(r > l && l > 0);
 });
+
+test('light traffic leaves room to overtake at speed', () => {
+  for (const seed of [1, 7, 42]) {
+    const player = { u: 1.75, v: 0, speed: 0 }, t = createTraffic(createCity('neon'), 18, seed, player);
+    let samples = 0, walls = 0;
+    for (let i = 0; i < 240 * 30; i++) {
+      player.speed = 45; player.v += 45 / 30;
+      stepTraffic(t, player, 1 / 30);
+      if (i % 30) continue;
+      samples++;
+      // lanes blocked in any 20 m slice ahead of the player
+      if (t.cars.some((c) => c.p > player.v && t.cars.filter((o) => Math.abs(o.p - c.p) < 10).length > 3)) walls++;
+    }
+    assert.ok(walls / samples < 0.02, `seed ${seed}: ${walls}/${samples}`);
+    assert.ok(t.cars.length >= 6 && t.cars.length <= 18, `${t.cars.length}`);
+  }
+});
