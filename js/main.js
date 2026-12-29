@@ -42,11 +42,12 @@ const once = (key, make) => built.get(key) ?? built.set(key, make()).get(key); /
 function fit() {
   const b = settings.garage.build;
   tune = U.tuneFor(settings.garage);
+  const radius = TYPES[settings.garage.car]?.wheelR ?? 0.36, own = settings.garage.car === 'player';
   parts = {
-    ...once(`w${b.wheels}`, () => { const w = U.wheelParts(b.wheels, 0.36); return { wheel: gear(w.wheel), halo: gear(w.halo) }; }),
-    spoiler: once(`s${b.spoiler}`, () => gear(U.spoilerMesh(b.spoiler))),
-    glow: once(`u${b.underglow}`, () => gear(U.underglowMesh(b.underglow))),
-    coils: tune.magSusp ? once('coils', () => gear(U.coilMesh())) : null,
+    ...once(`w${b.wheels}-${radius}`, () => { const w = U.wheelParts(b.wheels, radius); return { wheel: gear(w.wheel), halo: gear(w.halo) }; }),
+    spoiler: own && once(`s${b.spoiler}`, () => gear(U.spoilerMesh(b.spoiler))),
+    glow: own && once(`u${b.underglow}`, () => gear(U.underglowMesh(b.underglow))),
+    coils: own && tune.magSusp ? once('coils', () => gear(U.coilMesh())) : null,
   };
 }
 window.addEventListener('wheel', (e) => { if (screen === 'garage') zoom = Math.min(1.5, Math.max(0.65, zoom + Math.sign(e.deltaY) * 0.08)); }, { passive: true });
@@ -217,7 +218,7 @@ function disposeChunk(c) {
 }
 function loadChunk(i, j) {
   const data = buildChunk(city, i, j);
-  const parts = [['major', units.box, {}], ['minor', units.box, {}], ['poles', units.pole, {}], ['signs', units.quad, {}], ['holo', units.quad, { transparent: true }]];
+  const parts = [['major', units.box, {}], ['minor', units.box, {}], ['facade', units.box, {}], ['poles', units.pole, {}], ['signs', units.quad, {}], ['holo', units.quad, { transparent: true }]];
   const batches = parts.filter(([name]) => data[name].length).map(([name, geo, opts]) => ({ name, batch: renderer.batch(geo, data[name]), ...opts }));
   const top = batches.length ? 260 : 10;
   const lights = [], d = data.signs;
@@ -259,14 +260,14 @@ function scene(cam, origin) {
     }
     for (const b of c.batches) {
       // level of detail: small objects and poles disappear with distance
-      if ((b.name === 'minor' && dist > 380) || (b.name === 'poles' && dist > 300)) continue;
+      if ((b.name === 'facade' && dist > (settings.quality === 'low' ? 90 : 210)) || (b.name === 'minor' && dist > 380) || (b.name === 'poles' && dist > 300)) continue;
       if (!seen && !mirrored && b.name !== 'major') continue;
       batches.push({ batch: b.batch, offset, transparent: b.transparent, shadow: (b.name === 'major' || b.name === 'poles') && dist < 250, mirror: mirrored && dist < (MIRROR_RANGE[settings.quality] ?? 250) });
     }
   }
 
   const add = (kind, x, y, z, heading, pitch, color, state, cockpit = false, lod = 1) => {
-    const m = models[kind][lod] ?? models[kind][0], base = chain(translate(x - origin[0], y, z - origin[1]), rotY(-heading), rotX(pitch));
+    const picked = kind === 'player' ? settings.garage.car : kind, m = picked === kind ? models[kind][lod] ?? models[kind][0] : models[picked][0], base = chain(translate(x - origin[0], y, z - origin[1]), rotY(-heading), rotX(pitch));
     const body = chain(base, translate(0, state.heave + 0.5, 0), rotZ(state.roll), rotX(state.pitch), translate(0, -0.5, 0));
     if (cockpit) {
       items.push({ geo: interior, model: body, paint, noShadow: true, noMirror: true });

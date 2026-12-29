@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCar, stepCar, toggleMagnetic } from '../js/physics.js';
-import { normalize, tuneFor, install, credits, bench, CATALOG } from '../js/upgrades.js';
+import { normalize, tuneFor, install, undo, bench, CATALOG } from '../js/upgrades.js';
 
 const run = (car, input, s) => { for (let i = 0; i < s * 120; i++) stepCar(car, input, 1 / 120); return car; };
-const full = () => { const g = normalize(); for (const k of ['engine', 'wheels', 'suspension', 'brakes']) install(g, k, CATALOG[k].length - 1, 1e6); return g; };
+const full = () => { const g = normalize(); for (const k of ['engine', 'wheels', 'suspension', 'brakes']) install(g, k, CATALOG[k].length - 1); return g; };
 
-test('unlocks and credits follow distance driven', () => {
+test('everything is open from the start, incompatible parts are refused, previous setup returns', () => {
   const g = normalize();
-  assert.ok(!install(g, 'engine', 4, 0)); assert.ok(install(g, 'engine', 1, 1000));
-  assert.equal(credits(g, 1000), 300);
-  assert.equal(normalize({ build: { engine: 4 } }).build.engine, 0);
+  for (const [k, list] of Object.entries(CATALOG)) assert.ok(install(g, k, list.length - 1), k);
+  undo(g); assert.equal(g.build.underglow, 0);
+  g.car = 'sedan'; assert.ok(!install(g, 'spoiler', 1) && install(g, 'wheels', 5));
 });
 test('upgrades change real performance', () => {
   const a = bench(tuneFor(normalize())), b = bench(tuneFor(full()));

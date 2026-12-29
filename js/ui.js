@@ -1,5 +1,4 @@
-import { CATALOG, credits, status, install, tuneFor, normalize, bench } from './upgrades.js';
-import { createStore } from './storage.js';
+import { CATALOG, CARS, fits, install, undo, tuneFor, normalize, bench } from './upgrades.js';
 // Menu screens: history, statistics, settings, garage.
 import { summarize, formatDistance, formatDuration } from './storage.js';
 
@@ -89,21 +88,19 @@ export function renderSettings(settings, change) {
 }
 
 function renderUpgrades(settings, change) {
-  const g = settings.garage, metres = summarize(createStore(window.localStorage).list()).distance;
+  const g = settings.garage;
   let box = $('upgrades');
   if (!box) { box = el('div', { id: 'upgrades' }); $('swatches').parentElement.append(box); }
   const now = bench(tuneFor(g)), stock = bench(tuneFor(normalize())), t = tuneFor(g);
   const save = () => { change('garage', g); renderUpgrades(settings, change); };
   box.replaceChildren(
-    el('p', { textContent: `Credits ${Math.max(0, credits(g, metres))} · Driven ${(metres / 1000).toFixed(1)} km` }),
+    el('div', { className: 'setting' }, el('span', { textContent: 'Car' }), el('div', { className: 'segmented' },
+      ...Object.entries(CARS).map(([id, name]) => el('button', { textContent: name, className: g.car === id ? 'active' : '', onclick: () => { g.car = id; save(); } })))),
+    el('button', { textContent: 'Previous setup', disabled: !g.previous, onclick: () => { undo(g); save(); } }),
     el('p', { textContent: `0–100: ${now.sprint.toFixed(1)} s (stock ${stock.sprint.toFixed(1)}) · 100–0: ${now.braking.toFixed(0)} m (stock ${stock.braking.toFixed(0)}) · ${t.vmax} km/h · energy ${t.magnetic ? t.capacity : 0}` }),
-    ...Object.entries(CATALOG).map(([k, list]) => el('div', { className: 'setting' }, el('span', { textContent: k[0].toUpperCase() + k.slice(1) }),
-      el('div', { className: 'segmented' }, ...list.map(([name, price, km], i) => {
-        const s = status(g, k, i, metres);
-        return el('button', { className: s === 'installed' ? 'active' : '', disabled: s === 'locked' || s === 'short',
-          textContent: s === 'locked' ? `${name} · 🔒 ${km} km` : s === 'buy' || s === 'short' ? `${name} · ${price} cr` : name,
-          onclick: () => { if (install(g, k, i, metres)) save(); } });
-      })))),
+    ...Object.entries(CATALOG).filter(([k]) => fits(g.car, k)).map(([k, list]) => el('div', { className: 'setting' }, el('span', { textContent: k[0].toUpperCase() + k.slice(1) }),
+      el('div', { className: 'segmented' }, ...list.map(([name], i) => el('button', { textContent: name, className: g.build[k] === i ? 'active' : '',
+        onclick: () => { if (install(g, k, i)) save(); } }))))),
     el('div', { className: 'setting' }, el('span', { textContent: `Ride height ${g.ride * 1.5} cm` }), el('div', { className: 'segmented' },
       ...[-1, 1].map((d) => el('button', { textContent: d < 0 ? 'Lower' : 'Raise', onclick: () => { g.ride = Math.min(3, Math.max(-3, g.ride + d)); save(); } })))),
   );

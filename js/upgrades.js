@@ -1,39 +1,41 @@
-// Garage catalogue: every part changes geometry, physics or both. Credits come only from distance driven.
+// Garage catalogue: every part changes geometry, physics or both. Everything is unlocked.
 import { Mesh, K } from './geometry.js';
 import { alloyWheel } from './fleet.js';
 import { createCar, stepCar } from './physics.js';
 
-// [name, price, unlock km, effects]
+// [name, effects] — every part is free and open
 export const CATALOG = {
-  engine: [['Standard', 0, 0, {}], ['Sport', 400, 1, { power: 1.15, vmax: 250 }], ['Electric', 900, 3, { power: 1.28, vmax: 260 }], ['Twin Motor', 1800, 8, { power: 1.45, vmax: 275 }], ['Hyper', 3500, 20, { power: 1.7, vmax: 300 }]],
-  wheels: [['Standard', 0, 0, {}], ['Performance', 300, 1, { grip: 0.6 }], ['Carbon', 700, 3, { grip: 0.9, power: 1.03 }], ['Neon', 900, 4, { grip: 0.9 }], ['Magnetic', 1500, 5, { grip: 1.2, magWheel: 1 }], ['Magnetic II', 3200, 15, { grip: 1.6, magWheel: 2 }]],
-  suspension: [['Standard', 0, 0, {}], ['Sport', 300, 1, { grip: 0.4, height: -0.03, roll: 0.7 }], ['Adaptive', 800, 3, { grip: 0.6, height: -0.02, roll: 0.5 }], ['Magnetic', 1600, 6, { grip: 0.7, roll: 0.35, magSusp: 1 }], ['Anti-Gravity', 3400, 18, { grip: 0.9, roll: 0.2, magSusp: 2 }]],
-  brakes: [['Standard', 0, 0, {}], ['Sport', 300, 1, { brake: 1.12 }], ['Carbon Ceramic', 1000, 4, { brake: 1.25 }], ['Advanced', 2200, 10, { brake: 1.38 }]],
-  spoiler: [['Wing', 0, 0, {}], ['None', 0, 0, { vmax: 3 }], ['Lip', 250, 1, { grip: 0.2 }], ['Twin Deck', 900, 5, { grip: 0.5, vmax: -4 }]],
-  underglow: [['Off', 0, 0, {}], ['Cyan', 200, 0.5, {}], ['Magenta', 200, 0.5, {}], ['Amber', 200, 0.5, {}]],
+  engine: [['Standard', {}], ['Sport', { power: 1.15, vmax: 250 }], ['Electric', { power: 1.28, vmax: 260 }], ['Twin Motor', { power: 1.45, vmax: 275 }], ['Hyper', { power: 1.7, vmax: 300 }]],
+  wheels: [['Standard', {}], ['Performance', { grip: 0.6 }], ['Carbon', { grip: 0.9, power: 1.03 }], ['Neon', { grip: 0.9 }], ['Magnetic', { grip: 1.2, magWheel: 1 }], ['Magnetic II', { grip: 1.6, magWheel: 2 }]],
+  suspension: [['Standard', {}], ['Sport', { grip: 0.4, height: -0.03, roll: 0.7 }], ['Adaptive', { grip: 0.6, height: -0.02, roll: 0.5 }], ['Magnetic', { grip: 0.7, roll: 0.35, magSusp: 1 }], ['Anti-Gravity', { grip: 0.9, roll: 0.2, magSusp: 2 }]],
+  brakes: [['Standard', {}], ['Sport', { brake: 1.12 }], ['Carbon Ceramic', { brake: 1.25 }], ['Advanced', { brake: 1.38 }]],
+  spoiler: [['Wing', {}], ['None', { vmax: 3 }], ['Lip', { grip: 0.2 }], ['Twin Deck', { grip: 0.5, vmax: -4 }]],
+  underglow: [['Off', {}], ['Cyan', {}], ['Magenta', {}], ['Amber', {}]],
 };
 
+export const CARS = { player: 'Supercar', sports: 'Sports', sedan: 'Sedan', suv: 'SUV', coupe: 'Coupe', ev: 'Electric', city: 'City', wagon: 'Wagon' };
+/** Body kits are shaped for the supercar; wheels and drivetrain fit every car. */
+export const fits = (car, category) => car === 'player' || !['spoiler', 'underglow'].includes(category);
+
 export function normalize(g) {
-  const out = { owned: {}, build: {}, ride: Math.min(3, Math.max(-3, g?.ride ?? 0)) };
-  for (const [k, list] of Object.entries(CATALOG)) {
-    out.owned[k] = [...new Set([0, ...(g?.owned?.[k] ?? []).filter((i) => list[i])])];
-    out.build[k] = out.owned[k].includes(g?.build?.[k]) ? g.build[k] : 0;
-  }
+  const out = { build: {}, previous: g?.previous ?? null, car: CARS[g?.car] ? g.car : 'player', ride: Math.min(3, Math.max(-3, g?.ride ?? 0)) };
+  for (const [k, list] of Object.entries(CATALOG)) out.build[k] = list[g?.build?.[k]] ? g.build[k] : 0;
   return out;
 }
-export const credits = (g, metres) => Math.floor(500 + metres / 5) - Object.entries(g.owned).reduce((s, [k, ids]) => s + ids.reduce((a, i) => a + CATALOG[k][i][1], 0), 0);
-export const status = (g, k, i, metres) => (g.build[k] === i ? 'installed' : g.owned[k].includes(i) ? 'owned' : metres < CATALOG[k][i][2] * 1000 ? 'locked' : credits(g, metres) < CATALOG[k][i][1] ? 'short' : 'buy');
-export function install(g, k, i, metres) {
-  const s = status(g, k, i, metres);
-  if (s === 'locked' || s === 'short') return false;
-  if (s === 'buy') g.owned[k].push(i);
+export function install(g, k, i) {
+  if (!CATALOG[k][i] || !fits(g.car, k)) return false;
+  g.previous = { ...g.build };
   g.build[k] = i;
   return true;
+}
+/** Swap back to the configuration before the last change. */
+export function undo(g) {
+  if (g.previous) [g.build, g.previous] = [normalize({ build: g.previous }).build, g.build];
 }
 
 export function tuneFor(g) {
   const t = { power: 1, vmax: 240, brake: 1, grip: 0, height: g.ride * 0.015, roll: 1, magWheel: 0, magSusp: 0 };
-  for (const [k, i] of Object.entries(g.build)) for (const [key, v] of Object.entries(CATALOG[k][i][3])) {
+  for (const [k, i] of Object.entries(g.build)) for (const [key, v] of Object.entries(CATALOG[k][i][1])) {
     if (key === 'power' || key === 'brake' || key === 'roll') t[key] *= v;
     else if (key === 'vmax') t.vmax = v > 100 ? t.vmax + v - 240 : t.vmax + v;
     else t[key] += v;

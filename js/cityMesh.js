@@ -18,11 +18,13 @@ const PALETTE = {
   industrial: [[0.09, 0.075, 0.06], [0.07, 0.07, 0.075], [0.11, 0.06, 0.035]],
 };
 
+import { facade } from './facade.js';
+
 export function buildChunk(city, ci, cj) {
   const r = rng((city.S ^ Math.imul(ci, 73856093) ^ Math.imul(cj, 19349663)) >>> 0);
   const origin = city.warp(ci * B, cj * B);
   const road = new Mesh();
-  const lists = { major: [], minor: [], poles: [], signs: [], holo: [] };
+  const lists = { major: [], minor: [], facade: [], poles: [], signs: [], holo: [] };
   const P = (u, v, y) => { const w = city.warp(u, v); return [w[0] - origin[0], y, w[1] - origin[1]]; };
 
   /** Instance of a unit box (x,z in ±.5, y 0..1) or quad, bent to follow the streets. */
@@ -171,6 +173,10 @@ export function buildChunk(city, ci, cj) {
         for (const e of [-1, 1]) minor(u + du * (w / 2 + 0.1) + (dv ? e * side : 0), v + dv * (d / 2 + 0.1) + (du ? e * side : 0), 4, 0.18, h * 0.55 - 4 > 3 ? h * 0.55 - 4 : 3, 0.18, edge, r() > 0.8 ? 16 : K.NEON, edge);
         const fw = du ? d : w, out = (du ? w : d) / 2 + 0.12;
         const fu = u + du * out, fv = v + dv * out;
+        // letters must read left to right from the street, so t follows the viewer's right
+        const sense = du ? du : -dv;
+        facade((t, y, along, high, depth, off, color, kind = K.PLAIN) => put(lists.facade, fu + du * off + (dv ? t * sense : 0), fv + dv * off + (du ? t * sense : 0), y,
+          du ? depth : along, high, du ? along : depth, color, kind, kind === K.NEON ? color : [0, 0, 0]), fw, h, r);
         if (r() > (district === 'downtown' ? 0.35 : district === 'commercial' ? 0.15 : 0.75)) {
           const bw = Math.min(fw * 0.85, district === 'commercial' ? 22 : 15), bh = district === 'commercial' ? bw * 0.62 : bw * 0.55;
           if (h > bh + 8) put(lists.signs, fu, fv, 6 + r() * Math.min(h - bh - 7, 24), bw, bh, 1, [1, 1, 1], K.BILLBOARD, neon, yaw);
