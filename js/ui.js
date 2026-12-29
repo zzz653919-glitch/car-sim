@@ -2,7 +2,7 @@ import { CATALOG, CARS, fits, install, undo, tuneFor, normalize, bench } from '.
 // Menu screens: history, statistics, settings, garage.
 import { summarize, formatDistance, formatDuration } from './storage.js';
 
-export const PAINTS = [['Crimson', [0.45, 0.008, 0.012]], ['Midnight blue', [0.012, 0.045, 0.22]], ['Pearl white', [0.78, 0.79, 0.8]], ['Graphite', [0.07, 0.08, 0.095]], ['Silver', [0.42, 0.45, 0.48]], ['Racing green', [0.008, 0.11, 0.06]], ['Sunburst', [0.85, 0.38, 0.008]]];
+export const PAINTS = [['Crimson', [0.45, 0.008, 0.012]], ['Midnight blue', [0.012, 0.045, 0.22]], ['Pearl white', [0.78, 0.79, 0.8]], ['Graphite', [0.07, 0.08, 0.095]], ['Silver', [0.42, 0.45, 0.48]], ['Racing green', [0.008, 0.11, 0.06]], ['Sunburst', [0.85, 0.38, 0.008]], ['Obsidian black', [0.008, 0.008, 0.011]], ['Gunmetal', [0.09, 0.11, 0.13]], ['Dark titanium', [0.16, 0.14, 0.12]], ['Electric blue', [0.004, 0.13, 0.8]], ['Neon cyan', [0.0, 0.55, 0.62]], ['Deep purple', [0.11, 0.008, 0.26]], ['Metallic red', [0.62, 0.012, 0.02]], ['Chameleon', [0.2, 0.05, 0.35]]];
 export const $ = (id) => document.getElementById(id);
 
 export function el(tag, props = {}, ...children) {
@@ -95,6 +95,8 @@ function renderUpgrades(settings, change) {
   box.replaceChildren(
     el('div', { className: 'setting' }, el('span', { textContent: 'Car' }), el('div', { className: 'segmented' },
       ...Object.entries(CARS).map(([id, name]) => el('button', { textContent: name, className: g.car === id ? 'active' : '', onclick: () => { g.car = id; save(); } })))),
+    el('div', { className: 'setting' }, el('span', { textContent: 'View · drag to turn' }), el('div', { className: 'segmented' },
+      ...['Spin', 'Full', 'Wheel', 'Lights'].map((name) => el('button', { textContent: name, onclick: () => change('view', name) })))),
     el('button', { textContent: 'Previous setup', disabled: !g.previous, onclick: () => { undo(g); save(); } }),
     el('p', { textContent: `0–100: ${now.sprint.toFixed(1)} s (stock ${stock.sprint.toFixed(1)}) · 100–0: ${now.braking.toFixed(0)} m (stock ${stock.braking.toFixed(0)}) · ${t.vmax} km/h · energy ${t.magnetic ? t.capacity : 0}` }),
     ...Object.entries(CATALOG).filter(([k]) => fits(g.car, k)).map(([k, list]) => el('div', { className: 'setting' }, el('span', { textContent: k[0].toUpperCase() + k.slice(1) }),

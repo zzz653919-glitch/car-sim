@@ -78,7 +78,13 @@ void main(){
   float rough = vMat.x, metal = vMat.y, alpha = 1.0;
   vec3 base = vColor, emit = vec3(0);
   float lit = 0.35 + 0.65*uNight;
-  if (kind==1) base = uPaint;
+  if (kind==1) {
+    base = uPaint;
+    if (distance(uPaint, vec3(0.2, 0.05, 0.35)) < 0.002) { // chameleon: hue follows the viewing angle
+      float a = 1.0 - abs(dot(normalize(vNormal), normalize(uEye - vPos)));
+      base = 0.04 + 0.34 * (0.5 + 0.5*cos(6.2832*(a*1.3 + vec3(0.55, 0.85, 0.2))));
+    }
+  }
   if (kind==3) emit = vec3(0.85,0.93,1.0) * uHeadGlow;
   if (kind==4) emit = vec3(1.0,0.03,0.06) * uTailGlow;
   if (kind==16) { emit = vGlow * (step(0.55, fract(uTime*0.6 + vParam.y*7.0))*2.6 + 0.25); base = vGlow*0.05; } // blinking beacons and strips
@@ -180,6 +186,12 @@ void main(){
     vec3 d = reflect(-V, N);
     float a = atan(d.z, d.x)*9.0, band = smoothstep(0.75, 1.0, sin(a)*sin(a*2.3+1.7)) * smoothstep(-0.05, 0.1, d.y) * (1.0-smoothstep(0.25, 0.7, d.y));
     emit += mix(vec3(0.05,0.7,1.0), vec3(1.0,0.08,0.5), step(0.0, sin(a*0.5))) * band * uNight * (1.0-rough) * (0.04 + 0.5*pow(1.0-max(dot(N,V),0.0),5.0) + 0.12*metal);
+  }
+  if (kind==1 && uRain > 0.05) { // rain beads and short runs on the paintwork
+    vec3 q = vLocal * vec3(46.0, 30.0, 46.0); q.y += uTime * 1.6 * step(0.7, hash(floor(q.xz*0.4)));
+    vec2 p = q.xz + q.y * vec2(0.7, 0.4), c = fract(p) - 0.5;
+    float bead = smoothstep(0.3, 0.12, length(c)) * step(1.0 - 0.45*uRain, hash(floor(p)));
+    N = normalize(N + vec3(c.x, 0.0, c.y) * bead * 1.4); rough = mix(rough, 0.02, bead);
   }
   float ndl = max(dot(N,uSun),0.0), sh = ndl > 0.0 ? shadow(ndl) : 0.0;
   float open = vPos.y < -0.9 ? 0.0 : 1.0; // no sun or sky inside tunnels

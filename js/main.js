@@ -52,7 +52,7 @@ function fit() {
     coils: own && tune.magSusp ? once('coils', () => gear(U.coilMesh())) : null,
   };
 }
-window.addEventListener('wheel', (e) => { if (screen === 'garage') zoom = Math.min(1.5, Math.max(0.65, zoom + Math.sign(e.deltaY) * 0.08)); }, { passive: true });
+window.addEventListener('wheel', (e) => { if (screen === 'garage') zoom = Math.min(1.5, Math.max(0.45, zoom + Math.sign(e.deltaY) * 0.08)); }, { passive: true });
 function boost() {
   car.boost = !car.boost && (car.energy ?? tune.capacity) > 5;
 }
@@ -131,7 +131,17 @@ function show(name) {
 
 $('mag-button').onclick = magnetic;
 fit();
+let spin = true, dragX = null;
+window.addEventListener('pointerdown', (e) => { if (screen === 'garage' && !e.target.closest('button, #upgrades, .garage-panel')) { dragX = e.clientX; spin = false; } });
+window.addEventListener('pointermove', (e) => { if (dragX !== null) { orbit -= (e.clientX - dragX) * 0.008; dragX = e.clientX; } });
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { dragX = null; });
 function change(key, value) {
+  if (key === 'view') { // garage camera presets
+    spin = value === 'Spin';
+    zoom = { Wheel: 0.5, Lights: 0.55 }[value] ?? 1;
+    if (!spin) orbit = { Wheel: 1.75, Lights: 2.75 }[value] ?? 2.3;
+    return;
+  }
   settings[key] = value;
   store.saveSettings(settings);
   if (key === 'quality') { renderer.setQuality(value); stream(true); }
@@ -348,12 +358,12 @@ function camera(dt, origin) {
     }
     fov += Math.min(car.v / 66, 1) * 0.12;
   } else {
-    orbit += dt * 0.14;
+    if (screen !== 'garage' || spin) orbit += dt * 0.14;
     const d = screen === 'garage' ? 6.8 * zoom : 8.4;
     eye = [cx + Math.sin(orbit) * d, y + (screen === 'garage' ? 1.9 : 2.2), cz + Math.cos(orbit) * d];
     target = [cx, y + 0.9, cz];
     if (!portrait) {
-      const right = [Math.cos(orbit), 0, -Math.sin(orbit)], o = screen === 'garage' ? 0 : -2.3;
+      const right = [Math.cos(orbit), 0, -Math.sin(orbit)], o = screen === 'garage' ? (window.innerWidth > 700 ? 1.2 : 0) : -2.3;
       eye[0] += right[0] * o; eye[2] += right[2] * o; target[0] += right[0] * o; target[2] += right[2] * o;
     } else shift = 0.3;
   }

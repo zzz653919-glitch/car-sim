@@ -8,27 +8,31 @@ const lamp = (k, c) => ({ c, r: 0.1, k });
 const HEAD = lamp(K.HEAD, [0.9, 0.95, 1]), TAIL = lamp(K.TAIL, [0.7, 0.01, 0.02]), DRL = lamp(K.NEON, [0.3, 0.9, 1]);
 
 // stations: z, half width, floor, sill-to-fender height, centre line height, flank channel depth
-const S = [[-2.3, 0.55, 0.17, 0.34, 0.33, 0], [-2.05, 0.93, 0.15, 0.55, 0.46, 0], [-1.45, 1.05, 0.15, 0.82, 0.58, 0], [-0.85, 0.94, 0.17, 0.68, 0.7, 0.03],
-  [0, 0.9, 0.17, 0.66, 0.74, 0.13], [0.7, 0.98, 0.17, 0.78, 0.8, 0.17], [1.3, 1.06, 0.18, 0.95, 0.82, 0.02], [1.9, 1.03, 0.24, 0.9, 0.84, 0], [2.28, 0.9, 0.36, 0.84, 0.8, 0]];
-/** Catmull-Rom through the stations, so the surfaces flow instead of stepping. */
+const S = [[-2.3, 0.6, 0.16, 0.3, 0.28, 0], [-1.98, 1.0, 0.14, 0.52, 0.42, 0], [-1.62, 1.07, 0.14, 0.86, 0.54, 0], [-1.24, 1.07, 0.14, 0.86, 0.6, 0], [-0.82, 0.9, 0.16, 0.62, 0.7, 0.05],
+  [-0.1, 0.88, 0.16, 0.6, 0.74, 0.18], [0.62, 0.95, 0.16, 0.72, 0.8, 0.24], [0.96, 1.08, 0.17, 0.96, 0.82, 0.02], [1.62, 1.09, 0.2, 0.98, 0.84, 0], [2.02, 1.02, 0.28, 0.86, 0.82, 0], [2.28, 0.92, 0.38, 0.8, 0.78, 0]];
 function at(z) {
-  const i = Math.max(0, Math.min(S.length - 2, S.findIndex((s, k) => z <= S[k + 1]?.[0])));
-  const [a, b, c, d] = [S[i - 1] ?? S[i], S[i], S[i + 1], S[i + 2] ?? S[i + 1]], t = Math.max(0, Math.min(1, (z - b[0]) / (c[0] - b[0])));
-  return b.map((_, k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t * t * t));
+  const i = Math.max(0, S.findIndex((s, k) => z <= S[k + 1]?.[0])), a = S[i], b = S[i + 1] ?? a;
+  const t = Math.max(0, Math.min(1, (z - a[0]) / (b[0] - a[0] || 1)));
+  return a.map((v, k) => v + (b[k] - v) * t);
 }
 function section(z) {
   const [, w, f, h, mid, cut] = at(z);
   const arch = [-1.45, 1.3].reduce((y, a) => (Math.abs(z - a) < 0.44 ? Math.max(y, 0.36 + Math.sqrt(0.44 ** 2 - (z - a) ** 2)) : y), f);
   const top = Math.max(h, arch + 0.04), y = (k) => Math.max(arch, f + (top - f) * k);
-  const side = [[w * 0.9, arch], [w * 0.99, y(0.18)], [w - cut, y(0.38)], [w - cut * 1.15, y(0.6)], [w * 1.0, y(0.82)], [w * 0.9, top], [w * 0.7, (top + mid) / 2 + 0.02], [w * 0.36, mid - 0.005]];
-  return [[0, f, z], ...side.map((p) => [...p, z]), [0, mid + 0.015, z], ...side.reverse().map(([x, v]) => [-x, v, z])];
+  const side = [[w * 0.88, arch], [w, y(0.22)], [w - cut, y(0.34)], [w - cut, y(0.66)], [w * 1.02, y(0.8)], [w * 0.88, top], [w * 0.66, (top + mid) / 2 + 0.03], [w * 0.3, mid - 0.02]];
+  return [[0, f, z], ...side.map((p) => [...p, z]), [0, mid + 0.02, z], ...side.reverse().map(([x, v]) => [-x, v, z])];
 }
+// 3 x 5 technical lettering painted as raised blocks on the flank
+const GLYPHS = { N: '57775', C: '34443', '7': '71222', '-': '00700' };
 
 export function hyperBody() {
-  const mesh = new Mesh(), N = 56, rings = Array.from({ length: N + 1 }, (_, i) => section(-2.3 + (i / N) * 4.58));
-  const last = rings[0].length - 1;
-  mesh.loft(rings, (i, j) => (j < 2 || j > last - 2 ? CARBON : PAINT));
-  mesh.cap(rings[0], CARBON); mesh.cap(rings[N], BLACK);
+  const mesh = new Mesh(), zs = [...new Set([...S.map((s) => s[0]), -1.89, -1.45, -1.01, 0.86, 1.3, 1.74])].sort((a, b) => a - b);
+  const rings = zs.map(section), last = rings[0].length - 1;
+  for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j <= last; j++) {
+    const k = (j + 1) % (last + 1);
+    mesh.quad(rings[i][j], rings[i + 1][j], rings[i + 1][k], rings[i][k], j < 2 || j > last - 2 || j === 3 || j === last - 3 ? CARBON : PAINT);
+  }
+  mesh.cap(rings[0], CARBON); mesh.cap(rings[rings.length - 1], BLACK);
   // teardrop canopy with a carbon spine
   const roof = [[-1.0, 0.5, 0.7], [-0.6, 0.6, 0.93], [-0.1, 0.57, 1.12], [0.35, 0.54, 1.15], [0.9, 0.45, 1.03], [1.55, 0.22, 0.85]];
   const cab = roof.map(([z, w, y]) => [[w * 1.3, 0.66, z], [w * 1.1, (y + 0.7) / 2, z], [w * 0.78, y - 0.03, z], [w * 0.2, y, z], [-w * 0.2, y, z], [-w * 0.78, y - 0.03, z], [-w * 1.1, (y + 0.7) / 2, z], [-w * 1.3, 0.66, z]]);
@@ -63,6 +67,26 @@ export function hyperBody() {
     for (const z of [-1.45, 1.3]) { mesh.box(s * 0.82, 0.47, z + 0.17, 0.06, 0.13, 0.19, CALIPER); mesh.box(s * 0.76, 0.36, z, 0.05, 0.44, 0.44, TITAN); }
     for (const x of [0.13, 0.27]) { mesh.box(s * x, 0.7, 2.3, 0.11, 0.09, 0.05, TITAN); mesh.box(s * x, 0.7, 2.33, 0.075, 0.06, 0.01, BLACK); } // high exhausts
   }
+  line(-2.0, -0.9, 6, 0.012, DRL); line(-0.82, 0.62, 3, 0.014, DRL); line(0.96, 2.2, 6, 0.012, DRL); // neon edge strips
+  const CELL = lamp(K.NEON, [0.1, 0.9, 1]), RED = lamp(K.NEON, [1, 0.05, 0.1]);
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 4; i++) { // exposed energy cells and conduits behind the cabin
+      mesh.box(s * 0.56, 0.875, 1.2 + i * 0.13, 0.17, 0.05, 0.085, TITAN); mesh.box(s * 0.56, 0.905, 1.2 + i * 0.13, 0.11, 0.012, 0.04, CELL);
+    }
+    mesh.box(s * 0.42, 0.87, 1.4, 0.025, 0.035, 0.66, CALIPER);
+    for (const z of [-1.45, 1.3]) { // bolted arch flares
+      for (let i = -3; i <= 3; i++) { const a = i * 0.36; mesh.box(s * (z < 0 ? 1.08 : 1.1), 0.36 + Math.cos(a) * 0.47, z + Math.sin(a) * 0.47, 0.06, 0.07, 0.17, CARBON); mesh.box(s * (z < 0 ? 1.115 : 1.135), 0.36 + Math.cos(a) * 0.47, z + Math.sin(a) * 0.47, 0.012, 0.022, 0.022, TITAN); }
+    }
+    for (let i = 0; i < 9; i++) mesh.box(s * (0.2 + i * 0.033), 0.29, -2.31, 0.008, 0.1, 0.012, TITAN); // radiator mesh
+    for (let i = 0; i < 3; i++) mesh.box(s * 0.78, 0.6 - i * 0.05, -2.06, 0.1, 0.012, 0.03, i ? CELL : RED); // status LEDs
+    mesh.box(s * 0.12, 0.3, -2.32, 0.07, 0.07, 0.03, BLACK); mesh.box(s * 0.12, 0.3, -2.34, 0.03, 0.03, 0.01, RED); // sensors
+  }
+  // asymmetry: stacked intake on the left shoulder, sensor mast and lettering on the right
+  for (let i = 0; i < 4; i++) mesh.box(-0.76, 0.9 + i * 0.035, 0.98 - i * 0.02, 0.24 - i * 0.02, 0.016, 0.42, i % 2 ? TITAN : CARBON);
+  mesh.box(0.8, 1.02, 1.05, 0.015, 0.24, 0.015, TITAN); mesh.box(0.8, 1.15, 1.05, 0.04, 0.025, 0.06, RED);
+  [...'NC-77'].forEach((ch, n) => [...GLYPHS[ch]].forEach((row, j) => {
+    for (let i = 0; i < 3; i++) if (Number(row) & (4 >> i)) mesh.box(1.1, 0.74 - j * 0.028, 1.86 - (n * 4 + i) * 0.028, 0.012, 0.024, 0.024, CELL);
+  }));
   mesh.box(0, 0.62, 2.29, 0.4, 0.012, 0.03, TAIL);
   mesh.box(0, 0.14, -2.27, 1.86, 0.035, 0.32, CARBON); // splitter
   mesh.box(0, 0.3, 2.12, 1.8, 0.03, 0.34, CARBON);

@@ -69,6 +69,10 @@ export function wheelParts(i, radius) {
   const wheel = alloyWheel(radius, i === 0 && radius === 0.36 ? [9, 0.25, 2] : designs[i], 0, 0.31);
   if (i === 2) wheel.data.forEach((v, j, d) => { if (j % 12 === 6 && v === 0.45) d.fill(0.03, j, j + 3); }); // carbon spokes
   if (i === 3) ring(wheel, 0.15, radius * 0.56, radius * 0.63, CYAN);
+  if (i === 0 && radius === 0.36) { // hypercar rim: a second titanium layer and a lit channel
+    const TI = { c: [0.12, 0.11, 0.13], r: 0.3, m: 0.95 };
+    ring(wheel, 0.158, radius * 0.6, radius * 0.625, CYAN, 4); ring(wheel, 0.16, radius * 0.34, radius * 0.44, TI, 3); ring(wheel, 0.166, 0.05, 0.1, TI);
+  }
   let halo = null;
   if (i >= 4) { // magnetic: glowing core plus an outer ring that turns on its own
     ring(wheel, 0.155, 0.03, 0.09, i === 5 ? VIOLET : CYAN);
