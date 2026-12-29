@@ -5,7 +5,7 @@ import { createCar, stepCar } from './physics.js';
 
 // [name, effects] — every part is free and open
 export const CATALOG = {
-  engine: [['Standard', {}], ['Sport', { power: 1.15, vmax: 250 }], ['Electric', { power: 1.28, vmax: 260 }], ['Twin Motor', { power: 1.45, vmax: 275 }], ['Hyper', { power: 1.7, vmax: 300 }]],
+  engine: [['Standard', {}], ['Sport', { power: 1.15, vmax: 350 }], ['Electric', { power: 1.28, vmax: 355 }], ['Twin Motor', { power: 1.45, vmax: 365 }], ['Hyper', { power: 1.7, vmax: 380 }]],
   wheels: [['Standard', {}], ['Performance', { grip: 0.6 }], ['Carbon', { grip: 0.9, power: 1.03 }], ['Neon', { grip: 0.9 }], ['Magnetic', { grip: 1.2, magWheel: 1 }], ['Magnetic II', { grip: 1.6, magWheel: 2 }]],
   suspension: [['Standard', {}], ['Sport', { grip: 0.4, height: -0.03, roll: 0.7 }], ['Adaptive', { grip: 0.6, height: -0.02, roll: 0.5 }], ['Magnetic', { grip: 0.7, roll: 0.35, magSusp: 1 }], ['Anti-Gravity', { grip: 0.9, roll: 0.2, magSusp: 2 }]],
   brakes: [['Standard', {}], ['Sport', { brake: 1.12 }], ['Carbon Ceramic', { brake: 1.25 }], ['Advanced', { brake: 1.38 }]],
@@ -34,10 +34,10 @@ export function undo(g) {
 }
 
 export function tuneFor(g) {
-  const t = { power: 1, vmax: 240, brake: 1, grip: 0, height: g.ride * 0.015, roll: 1, magWheel: 0, magSusp: 0 };
+  const t = { power: 1, vmax: 340, brake: 1, grip: 0, height: g.ride * 0.015, roll: 1, magWheel: 0, magSusp: 0 };
   for (const [k, i] of Object.entries(g.build)) for (const [key, v] of Object.entries(CATALOG[k][i][1])) {
     if (key === 'power' || key === 'brake' || key === 'roll') t[key] *= v;
-    else if (key === 'vmax') t.vmax = v > 100 ? t.vmax + v - 240 : t.vmax + v;
+    else if (key === 'vmax') t.vmax = v > 100 ? t.vmax + v - 340 : t.vmax + v;
     else t[key] += v;
   }
   t.magnetic = t.magWheel + t.magSusp > 0;
@@ -66,7 +66,7 @@ function ring(mesh, x, r0, r1, m, gaps = 0) {
 }
 export function wheelParts(i, radius) {
   const designs = [[5, 0.2, 2], [10, 0, 1], [3, 0.5, 4], [6, 0, 2], [3, 0, 1], [4, 0.4, 1]];
-  const wheel = alloyWheel(radius, designs[i], 0, 0.29);
+  const wheel = alloyWheel(radius, i === 0 && radius === 0.36 ? [9, 0.25, 2] : designs[i], 0, 0.31);
   if (i === 2) wheel.data.forEach((v, j, d) => { if (j % 12 === 6 && v === 0.45) d.fill(0.03, j, j + 3); }); // carbon spokes
   if (i === 3) ring(wheel, 0.15, radius * 0.56, radius * 0.63, CYAN);
   let halo = null;
@@ -81,7 +81,7 @@ export function wheelParts(i, radius) {
 export function spoilerMesh(i) {
   const mesh = new Mesh(), C = { c: [0.012, 0.014, 0.018], r: 0.3, m: 0.6 };
   const wing = (y, w, z) => { mesh.box(0, y, z, w, 0.035, 0.3, C); for (const x of [-0.6, 0.6]) mesh.box(x, (y + 0.86) / 2, z - 0.04, 0.05, y - 0.86, 0.12, C); };
-  if (i === 0) wing(1.12, 2, 2.02);
+  // 0 is the hypercar's own active wing, drawn and animated by the game
   if (i === 2) mesh.box(0, 0.88, 2.2, 1.7, 0.06, 0.12, C);
   if (i === 3) { wing(1.06, 1.9, 1.95); wing(1.24, 2.06, 2.14); }
   return mesh;

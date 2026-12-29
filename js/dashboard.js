@@ -56,7 +56,7 @@ export class Dashboard {
     this.dial(g, 137, 182, 96);
     this.dial(g, 623, 182, 96);
     g.font = `600 17px ${FONT}`;
-    this.ticks(g, 380, 158, 134, 240, 10, 20, String);
+    this.ticks(g, 380, 158, 134, 420, 20, 60, String);
     g.font = `600 14px ${FONT}`;
     this.ticks(g, 137, 182, 96, 8000, 250, 1000, (v) => String(v / 1000), 6750);
     g.fillStyle = '#8793a3'; g.font = `600 11px ${FONT}`;
@@ -101,7 +101,7 @@ export class Dashboard {
     g.fillStyle = '#d6dde6'; g.font = `600 12px ${FONT}`;
     g.fillText(`${Math.round(car.temp)} °C`, 623, 240);
 
-    this.needle(g, 380, 158, 112, needleAngle(this.shown.speed, 240));
+    this.needle(g, 380, 158, 112, needleAngle(this.shown.speed, 420));
     this.needle(g, 137, 182, 76, needleAngle(this.shown.rpm, 8000));
 
     // central digital display

@@ -1,3 +1,4 @@
+import { hyperBody } from './hypercar.js';
 // Procedural vehicles. Local space: +x right, +y up, -z forward, ground at y = 0.
 import { Mesh, K } from './geometry.js';
 import { lerp } from './math.js';
@@ -11,42 +12,6 @@ const CHROME = { c: [0.72, 0.74, 0.77], r: 0.18, m: 0.95 };
 const HEAD = { c: [0.9, 0.93, 1], r: 0.1, m: 0.3, k: K.HEAD };
 const TAIL = { c: [0.55, 0.01, 0.01], r: 0.2, m: 0.2, k: K.TAIL };
 const PLATE = { c: [0.85, 0.85, 0.82], r: 0.6 };
-
-/** The player's car: an original wedge-shaped supercar, 4.6 m long and 2.06 m wide. */
-function superCar(mesh) {
-  const CARBON = { c: [0.012, 0.014, 0.018], r: 0.3, m: 0.6 }, DRL = { c: [0.55, 0.95, 1], r: 0.2, k: K.NEON };
-  const lamp = (k, c) => ({ c, r: 0.2, k });
-  // z, half width, floor, shoulder, centre height: flat facets give the angular look
-  const body = [[-2.3, 0.62, 0.2, 0.42, 0.44], [-1.9, 0.98, 0.2, 0.64, 0.6], [-1.45, 1.03, 0.66, 0.82, 0.68], [-1.0, 0.95, 0.22, 0.74, 0.74], [-0.2, 0.9, 0.22, 0.72, 0.78], [0.6, 0.93, 0.22, 0.8, 0.82], [1.3, 1.03, 0.67, 0.94, 0.86], [1.85, 1.02, 0.26, 0.9, 0.86], [2.25, 0.92, 0.34, 0.84, 0.8]];
-  const rings = body.map(([z, w, f, s, c]) => [[0, f, z], [w * 0.9, f, z], [w, (f + s) / 2, z], [w * 0.92, s, z], [w * 0.55, c, z], [0, c + 0.02, z], [-w * 0.55, c, z], [-w * 0.92, s, z], [-w, (f + s) / 2, z], [-w * 0.9, f, z]]);
-  mesh.loft(rings, (i, j) => (j === 0 || j === 9 ? CARBON : PAINT));
-  mesh.cap(rings[0], CARBON); mesh.cap(rings[rings.length - 1], CARBON);
-  const top = [[-0.95, 0.5, 0.74], [-0.15, 0.6, 1.2], [0.5, 0.58, 1.22], [1.55, 0.45, 0.9]];
-  const cab = top.map(([z, w, y]) => [[w * 1.3, 0.72, z], [w, y, z], [0, y + 0.03, z], [-w, y, z], [-w * 1.3, 0.72, z]]);
-  mesh.loft(cab, (i, j) => (j === 4 ? CARBON : i === 1 && (j === 1 || j === 2) ? CARBON : GLASS));
-  for (const s of [-1, 1]) {
-    mesh.box(s * 0.66, 0.55, -2.07, 0.42, 0.035, 0.05, HEAD);
-    mesh.box(s * 0.66, 0.5, -2.1, 0.36, 0.014, 0.04, DRL);
-    mesh.box(s * 0.9, 0.52, -2.0, 0.03, 0.14, 0.05, DRL);
-    mesh.box(s * 0.55, 0.32, -2.31, 0.46, 0.16, 0.06, BLACK); // air intakes
-    mesh.box(s * 0.955, 0.48, 0.55, 0.04, 0.26, 0.5, BLACK); // side scoops
-    mesh.box(s * 0.975, 0.48, 0.4, 0.02, 0.02, 0.62, DRL);
-    mesh.box(s * 0.96, 0.24, -0.1, 0.12, 0.08, 1.9, CARBON); // skirts
-    mesh.box(s * 1.05, 0.9, -0.62, 0.2, 0.07, 0.13, PAINT); mesh.box(s * 0.93, 0.86, -0.6, 0.12, 0.03, 0.05, CARBON); // mirrors
-    mesh.box(s * 0.42, 0.66, -1.6, 0.28, 0.012, 0.3, BLACK); // hood vents
-    mesh.box(s * 0.52, 0.73, 2.265, 0.62, 0.035, 0.04, TAIL);
-    mesh.box(s * 0.82, 0.66, 2.265, 0.04, 0.12, 0.04, TAIL);
-    mesh.box(s * 0.22, 0.6, 2.265, 0.12, 0.03, 0.04, lamp(19, [0.5, 0.5, 0.5]));
-    const turn = lamp(s < 0 ? 17 : 18, [0.3, 0.14, 0.01]);
-    mesh.box(s * 0.88, 0.57, -2.0, 0.05, 0.05, 0.2, turn); mesh.box(s * 0.62, 0.66, 2.265, 0.34, 0.03, 0.04, turn); mesh.box(s * 1.155, 0.9, -0.62, 0.015, 0.025, 0.11, turn);
-    for (const x of [0.32, 0.46]) mesh.box(s * x, 0.46, 2.28, 0.1, 0.08, 0.07, CHROME);
-    for (const z of [-1.45, 1.3]) mesh.box(s * 0.91, 0.46, z + 0.15, 0.06, 0.12, 0.17, { c: [0.02, 0.6, 0.75], r: 0.3, m: 0.5 }); // calipers
-  }
-  mesh.box(0, 0.2, -2.24, 1.9, 0.04, 0.3, CARBON); // splitter
-  for (let i = -3; i <= 3; i++) mesh.box(i * 0.2, 0.3, 2.14, 0.025, 0.18, 0.3, CARBON); // diffuser
-  for (let i = 0; i < 5; i++) mesh.box(0, 0.875, 1.62 + i * 0.09, 0.6, 0.014, 0.035, BLACK); // engine louvres
-  mesh.box(0, 0.54, 2.27, 0.44, 0.1, 0.02, PLATE);
-}
 
 function boxVehicle(mesh, kind) {
   if (kind === 'truck') {
@@ -98,9 +63,9 @@ export function wheelMesh(radius, width = 0.25) {
 export function vehicleModel(kind) {
   const mesh = new Mesh();
   if (kind === 'player') {
-    superCar(mesh);
+    mesh.data = hyperBody().data;
     for (const x of [-0.5, -0.36, -0.22]) mesh.box(x, 0.56, -0.62, 0.07, 0.11, 0.03, CHROME); // pedals
-    return { mesh, length: 4.6, width: 2.06, wheelR: 0.36, wheels: [[-0.9, -1.45, 1], [0.9, -1.45, 1], [-0.9, 1.3, 0], [0.9, 1.3, 0]] };
+    return { mesh, length: 4.6, width: 2.1, wheelR: 0.36, wheels: [[-0.9, -1.45, 1], [0.9, -1.45, 1], [-0.9, 1.3, 0], [0.9, 1.3, 0]] };
   }
   boxVehicle(mesh, kind);
   const axles = kind === 'truck' ? [[-3.0, 1], [1.9, 0], [3.0, 0]] : [[-3.6, 1], [3.3, 0]];
@@ -128,6 +93,9 @@ export function cockpitMesh() {
   mesh.box(0, 1.66, 0.22, 1.6, 0.07, 0.36, DASH); // roof header
   mesh.box(0.02, 1.53, 0.0, 0.26, 0.08, 0.04, SOFT); // mirror
   mesh.box(0.08, 0.66, 0.15, 0.3, 0.18, 1.1, SOFT); // centre console
+  for (const x of [-0.42, 0.46]) for (const dx of [-0.13, 0.13]) { mesh.box(x + dx, 0.93, 0.645, 0.008, 0.66, 0.006, GLOW); mesh.box(x + dx, 0.615, 0.42, 0.008, 0.006, 0.46, GLOW); } // seat stitching
+  for (let i = 0; i < 9; i++) mesh.box(0.08, 0.755, -0.34 + i * 0.1, 0.3, 0.006, 0.05, { c: [0.03, 0.035, 0.045], r: 0.25, m: 0.7 }); // carbon weave
+  mesh.box(0.08, 1.14, -0.6, 0.2, 0.004, 0.004, GLOW); mesh.box(0.08, 1.07, -0.6, 0.14, 0.004, 0.004, GLOW); // holographic readout
   mesh.box(0.08, 0.99, -0.53, 0.3, 0.08, 0.02, { c: [0.005, 0.05, 0.08], r: 0.1, k: K.NEON }); // centre screen
   for (let i = 0; i < 4; i++) mesh.box(0.08, 0.76, -0.1 + i * 0.16, 0.14, 0.012, 0.05, GLOW);
   for (const x of [-0.42, 0.46]) { mesh.box(x, 0.55, 0.42, 0.46, 0.12, 0.5, SOFT); mesh.box(x, 0.92, 0.72, 0.46, 0.7, 0.14, SOFT); mesh.box(x, 1.36, 0.75, 0.22, 0.16, 0.09, DASH); } // seats

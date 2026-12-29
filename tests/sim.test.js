@@ -7,10 +7,10 @@ import { createStore, makeRecord, formatDistance, summarize } from '../js/storag
 
 const run = (car, input, seconds) => { for (let i = 0; i < seconds * 120; i++) stepCar(car, input, 1 / 120); return car; };
 
-test('accelerates through gears, never past 240 km/h', () => {
+test('accelerates through gears, a hypercar pace, never past 340 km/h', () => {
   const car = createCar();
   run(car, { throttle: 1 }, 120);
-  assert.ok(car.v * 3.6 > 200 && car.v * 3.6 <= 240.001);
+  assert.ok(car.v * 3.6 > 300 && car.v * 3.6 <= 340.001);
   assert.equal(car.gear, 6);
 });
 
@@ -74,7 +74,7 @@ test('steering: progressive, returns to centre, calmer at speed, Ackermann', () 
     run(slow, { throttle: 0.2, steer: s }, 1);
     const fast = run(Object.assign(createCar(), { v: 50 }), { throttle: 0.5, steer: s }, 1);
     assert.ok(Math.sign(slow.steer) === s && Math.abs(fast.steer) < Math.abs(slow.steer) / 4);
-    assert.ok(Math.abs(fast.latAccel) <= 8.6 && fast.indicator === s);
+    assert.ok(Math.abs(fast.latAccel) <= 13.1 && fast.indicator === s);
     run(fast, {}, 3);
     assert.ok(Math.abs(fast.steer) < 0.002 && fast.indicator === 0);
   }

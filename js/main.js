@@ -3,6 +3,7 @@ import { createCity, B, laneCenter } from './city.js';
 import { buildChunk, unitMeshes } from './cityMesh.js';
 import { vehicleModel, wheelMesh, cockpitMesh, steeringWheelMesh } from './models.js';
 import { TYPES, carMesh, alloyWheel, pickLod } from './fleet.js';
+import { activeWing, frontFlaps } from './hypercar.js';
 import * as U from './upgrades.js';
 import { createCar, stepCar, ackermann, toggleMagnetic } from './physics.js';
 import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
@@ -37,6 +38,7 @@ renderer.setQuality(settings.quality);
 renderer.setOptions(settings);
 settings.garage = U.normalize(settings.garage);
 let tune = U.tuneFor(settings.garage), parts, zoom = 1;
+const wing = renderer.upload(activeWing()), flaps = renderer.upload(frontFlaps());
 const gear = (mesh) => mesh && mesh.count && renderer.upload(mesh), built = new Map();
 const once = (key, make) => built.get(key) ?? built.set(key, make()).get(key); // geometry cache
 function fit() {
@@ -51,6 +53,9 @@ function fit() {
   };
 }
 window.addEventListener('wheel', (e) => { if (screen === 'garage') zoom = Math.min(1.5, Math.max(0.65, zoom + Math.sign(e.deltaY) * 0.08)); }, { passive: true });
+function boost() {
+  car.boost = !car.boost && (car.energy ?? tune.capacity) > 5;
+}
 function magnetic() {
   const why = toggleMagnetic(car, tune);
   if (why) { $('toast').textContent = why; $('toast').hidden = false; toastTimer = 3; }
@@ -173,6 +178,7 @@ function toast(text) { $('toast').textContent = text; $('toast').hidden = false;
 
 const input = createInput({
   magnetic,
+  boost,
   driving: () => screen === 'drive' || screen === 'pause',
   camera: nextCamera,
   lights: () => { lightsOverride = !lightsOn(); toast(`Headlights ${lightsOverride ? 'on' : 'off'}`); },
@@ -278,6 +284,11 @@ function scene(cam, origin) {
     const turn = ackermann(state.steer);
     const mine = kind === 'player', energy = state.energy;
     if (mine) for (const geo of [parts.spoiler, parts.glow, parts.coils]) if (geo) items.push({ geo, model: body, energy: geo === parts.coils ? energy - 0.5 : 1, noShadow: geo !== parts.spoiler });
+    if (mine && settings.garage.car === 'player') { // wing rises with speed and stands up under braking
+      const aero = car.aero ?? 0, air = car.airbrake ?? 0;
+      if (settings.garage.build.spoiler === 0) items.push({ geo: wing, model: chain(body, translate(0, 0.93 + aero * 0.17 + air * 0.08, 2.02), rotX(-0.06 - aero * 0.08 - air * 0.75)), tail: state.tail });
+      items.push({ geo: flaps, model: chain(body, translate(0, 0.19 - aero * 0.03, -2.34), rotX(aero * 0.25 + air * 0.5)) });
+    }
     for (const [wx, wz, front] of m.wheels) {
       if (mine && parts.halo) items.push({ geo: parts.halo, energy, noShadow: true, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(clock * (2 + car.v * 0.5))) });
       items.push({ geo: mine ? parts.wheel : m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
@@ -358,7 +369,7 @@ function magPanel() {
   $('mag-title').textContent = `MAGNETIC MODE: ${car.mag ? 'ON' : 'OFF'}`;
   $('mag-bar').style.width = `${e}%`;
   $('mag-bar').style.background = low ? '#ff2d6f' : car.regen > 1 ? '#7dff9b' : '#19e6ff';
-  $('mag-info').textContent = `${state} · ${e}% of ${tune.capacity}${low ? ' · LOW ENERGY' : ''}\nUse ${(car.drain ?? 0).toFixed(1)}/s · Regen ${(car.regen ?? 0).toFixed(1)}/s\nSuspension ${car.mag && tune.magSusp ? 'ON' : 'OFF'} · Height ${Math.round((car.lift ?? 0) * 100)} cm\nLevitation ${car.mag && tune.magSusp ? 'ACTIVE' : 'INACTIVE'}`;
+  $('mag-info').textContent = `${state} · ${e}% of ${tune.capacity}${low ? ' · LOW ENERGY' : ''}\nUse ${(car.drain ?? 0).toFixed(1)}/s · Regen ${(car.regen ?? 0).toFixed(1)}/s\nSuspension ${car.mag && tune.magSusp ? 'ON' : 'OFF'} · Height ${Math.round((car.lift ?? 0) * 100)} cm\nLevitation ${car.mag && tune.magSusp ? 'ACTIVE' : 'INACTIVE'}\nAWD hybrid · Boost (B) ${car.boost ? 'ON' : 'OFF'}\nAero ${Math.round((car.aero ?? 0) * 100)}%${(car.airbrake ?? 0) > 0.5 ? ' · AIRBRAKE' : ''}`;
 }
 function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
