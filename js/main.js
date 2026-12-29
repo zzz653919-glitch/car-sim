@@ -1,7 +1,8 @@
 import { Renderer } from './renderer.js';
-import { createCity, B } from './city.js';
+import { createCity, B, laneCenter } from './city.js';
 import { buildChunk, unitMeshes } from './cityMesh.js';
 import { vehicleModel, wheelMesh, cockpitMesh, steeringWheelMesh } from './models.js';
+import { TYPES, carMesh, alloyWheel, pickLod } from './fleet.js';
 import { createCar, stepCar, ackermann } from './physics.js';
 import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
 import { createEnvironment, WEATHERS } from './environment.js';
@@ -34,10 +35,20 @@ try { renderer = new Renderer($('scene'), adAtlas()); } catch (error) { $('fatal
 renderer.setQuality(settings.quality);
 renderer.setOptions(settings);
 
-const models = Object.fromEntries(['sport', 'hatch', 'suv', 'truck', 'bus', 'player'].map((kind) => {
+// Geometry is built once per type and level of detail, then shared by every car of that type.
+const cached = (m, wheel) => ({ ...m, geo: renderer.upload(m.mesh), wheel: wheel && renderer.upload(wheel) });
+const models = Object.fromEntries(['player', 'truck', 'bus'].map((kind) => {
   const m = vehicleModel(kind);
-  return [kind, { ...m, geo: renderer.upload(m.mesh), wheel: renderer.upload(wheelMesh(m.wheelR, kind === 'truck' || kind === 'bus' ? 0.34 : 0.25)) }];
+  return [kind, [cached(m, wheelMesh(m.wheelR, kind === 'player' ? 0.29 : 0.34))]];
 }));
+for (const [kind, T] of Object.entries(TYPES)) {
+  models[kind] = [0, 1, 2, 3].map((lod) => {
+    const mesh = carMesh(T, lod), x = T.width / 2 - 0.13, wheels = T.axle.flatMap((z, i) => [[-x, z, 1 - i], [x, z, 1 - i]]);
+    if (lod === 3) for (const [wx, wz] of wheels) mesh.box(wx, T.wheelR, wz, 0.24, T.wheelR * 1.8, T.wheelR * 1.8, { c: [0.02, 0.02, 0.02], r: 0.9 });
+    return cached({ mesh, wheelR: T.wheelR, wheels: lod === 3 ? [] : wheels }, lod < 3 && alloyWheel(T.wheelR, T.rim, lod));
+  });
+}
+
 const interior = renderer.upload(cockpitMesh()), steeringWheel = renderer.upload(steeringWheelMesh());
 const lampMesh = (color) => { const m = new Mesh(); m.box(0, 0.5, 0, 1, 1, 1, { c: color, r: 0.4, k: K.NEON }); return renderer.upload(m); };
 const units = Object.fromEntries(Object.entries(unitMeshes()).map(([k, m]) => [k, renderer.upload(m)]));
@@ -208,6 +219,7 @@ function visible(vp, x0, y0, z0, x1, y1, z1) {
 }
 
 function scene(cam, origin) {
+  const eye = cam.eye;
   const items = [], batches = [], paint = PAINTS[settings.paint]?.[1] ?? PAINTS[0][1];
   const I = translate(0, 0, 0);
   for (const c of chunks.values()) {
@@ -228,15 +240,15 @@ function scene(cam, origin) {
     }
   }
 
-  const add = (kind, x, y, z, heading, pitch, color, state, cockpit = false) => {
-    const m = models[kind], base = chain(translate(x - origin[0], y, z - origin[1]), rotY(-heading), rotX(pitch));
+  const add = (kind, x, y, z, heading, pitch, color, state, cockpit = false, lod = 1) => {
+    const m = models[kind][lod] ?? models[kind][0], base = chain(translate(x - origin[0], y, z - origin[1]), rotY(-heading), rotX(pitch));
     const body = chain(base, translate(0, state.heave + 0.5, 0), rotZ(state.roll), rotX(state.pitch), translate(0, -0.5, 0));
     if (cockpit) {
       items.push({ geo: interior, model: body, paint, noShadow: true, noMirror: true });
       items.push({ geo: steeringWheel, model: chain(body, translate(-0.36, 0.95, -0.34), rotX(-0.35), rotZ(-(car.wheel ?? 0) * 2.3)), noShadow: true, noMirror: true });
       return;
     }
-    items.push({ geo: m.geo, model: body, paint: color, head: state.head, tail: state.tail, signalL: state.signalL, signalR: state.signalR, reverse: state.reverse });
+    items.push({ geo: m.geo, model: body, paint: color, head: state.head, tail: state.tail, signalL: state.signalL, signalR: state.signalR, reverse: state.reverse, noShadow: lod === 3 });
     const turn = ackermann(state.steer);
     for (const [wx, wz, front] of m.wheels) {
       items.push({ geo: m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
@@ -252,11 +264,13 @@ function scene(cam, origin) {
   }, driving && CAMERAS[settings.camera] === 'Cockpit');
 
   for (const t of traffic.cars) {
-    const [x, z] = city.warp(t.u, t.v);
+    const [x, z] = city.warp(t.u, t.v), shift = laneCenter(t.lane) - t.u, on = Math.abs(shift) > 0.15 ? blink : 0;
+    t.lod = pickLod(t.lod, Math.hypot(x - origin[0] - eye[0], z - origin[1] - eye[2]));
     if (Math.hypot(x - car.x, z - car.z) > 330) continue;
     add(t.kind, x, 0, z, city.headingOf(t.du, t.dv), 0, t.color, {
-      heave: 0, roll: 0, pitch: 0, steer: 0, spin: t.wheelAngle, head: sky.night > 0.3 ? 3 : 0.12, tail: t.braking ? 2.4 : sky.night > 0.3 ? 0.6 : 0.08,
-    });
+      heave: t.lod < 3 ? Math.sin(t.wheelAngle * 0.5 + t.p) * 0.006 : 0, roll: t.du * 0.12, pitch: t.braking ? -0.012 : 0, steer: Math.atan(t.du * 2.5),
+      signalL: shift < 0 ? on : 0, signalR: shift > 0 ? on : 0, spin: t.wheelAngle, head: sky.night > 0.3 ? 3 : 0.12, tail: t.braking ? 2.4 : sky.night > 0.3 ? 0.6 : 0.08,
+    }, false, t.lod);
   }
 
   // the nearest signs and headlights feed the volumetric pass

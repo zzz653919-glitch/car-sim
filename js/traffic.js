@@ -2,7 +2,7 @@
 import { LANE, LANES, laneCenter } from './city.js';
 import { clamp, rng } from './math.js';
 
-const KINDS = [['hatch', 4.0, 0.34], ['sport', 4.7, 0.24], ['suv', 4.7, 0.24], ['truck', 7.8, 0.11], ['bus', 10.4, 0.07]];
+const KINDS = [['sports', 4.5, 0.14], ['sedan', 4.9, 0.2], ['suv', 4.8, 0.16], ['coupe', 4.4, 0.13], ['ev', 4.6, 0.14], ['city', 3.6, 0.09], ['wagon', 4.8, 0.09], ['truck', 7.8, 0.03], ['bus', 10.4, 0.02]];
 const COLORS = [[0.6, 0.02, 0.02], [0.02, 0.08, 0.32], [0.65, 0.66, 0.68], [0.02, 0.02, 0.025], [0.8, 0.8, 0.78], [0.02, 0.2, 0.12], [0.75, 0.4, 0.02], [0.3, 0.02, 0.35], [0.0, 0.3, 0.35]];
 export const PLAYER_LENGTH = 4.6;
 export function createTraffic(city, count = 30, seed = 1, player = { u: 1.75, v: 0 }) {
