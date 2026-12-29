@@ -2,7 +2,7 @@ import { Renderer } from './renderer.js';
 import { createCity, B } from './city.js';
 import { buildChunk, unitMeshes } from './cityMesh.js';
 import { vehicleModel, wheelMesh, cockpitMesh, steeringWheelMesh } from './models.js';
-import { createCar, stepCar } from './physics.js';
+import { createCar, stepCar, ackermann } from './physics.js';
 import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
 import { createEnvironment, WEATHERS } from './environment.js';
 import { createStore, summarize, makeRecord, formatDistance, formatDuration, MIN_DISTANCE } from './storage.js';
@@ -34,7 +34,7 @@ try { renderer = new Renderer($('scene'), adAtlas()); } catch (error) { $('fatal
 renderer.setQuality(settings.quality);
 renderer.setOptions(settings);
 
-const models = Object.fromEntries(['sport', 'hatch', 'suv', 'truck', 'bus'].map((kind) => {
+const models = Object.fromEntries(['sport', 'hatch', 'suv', 'truck', 'bus', 'player'].map((kind) => {
   const m = vehicleModel(kind);
   return [kind, { ...m, geo: renderer.upload(m.mesh), wheel: renderer.upload(wheelMesh(m.wheelR, kind === 'truck' || kind === 'bus' ? 0.34 : 0.25)) }];
 }));
@@ -159,6 +159,7 @@ window.addEventListener('pagehide', saveDraft);
 function update(dt) {
   const controls = input.read();
   controls.grip = 1 - 0.2 * (sky?.wet ?? 0); // longer braking on wet roads
+  controls.sensitivity = { low: 0.7, high: 1.3 }[settings.sensitivity] ?? 1;
   stepCar(car, controls, dt, settings.laneAssist, city);
   const me = playerState();
   stepTraffic(traffic, me, dt);
@@ -232,18 +233,21 @@ function scene(cam, origin) {
     const body = chain(base, translate(0, state.heave + 0.5, 0), rotZ(state.roll), rotX(state.pitch), translate(0, -0.5, 0));
     if (cockpit) {
       items.push({ geo: interior, model: body, paint, noShadow: true, noMirror: true });
-      items.push({ geo: steeringWheel, model: chain(body, translate(-0.36, 0.95, -0.34), rotX(-0.35), rotZ(clamp(-state.steer * 7, -2.4, 2.4))), noShadow: true, noMirror: true });
+      items.push({ geo: steeringWheel, model: chain(body, translate(-0.36, 0.95, -0.34), rotX(-0.35), rotZ(-(car.wheel ?? 0) * 2.3)), noShadow: true, noMirror: true });
       return;
     }
-    items.push({ geo: m.geo, model: body, paint: color, head: state.head, tail: state.tail });
+    items.push({ geo: m.geo, model: body, paint: color, head: state.head, tail: state.tail, signalL: state.signalL, signalR: state.signalR, reverse: state.reverse });
+    const turn = ackermann(state.steer);
     for (const [wx, wz, front] of m.wheels) {
-      items.push({ geo: m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -state.steer : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
+      items.push({ geo: m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
     }
   };
 
   const driving = screen === 'drive' || screen === 'pause', on = lightsOn();
-  add('sport', car.x, car.y, car.z, car.heading, Math.atan(car.slope), paint, {
+  const blink = clock * 1.6 % 1 < 0.55 ? 1 : 0;
+  add('player', car.x, car.y, car.z, car.heading, Math.atan(car.slope), paint, {
     heave: car.heave, roll: car.roll, pitch: car.pitch, steer: car.steer, spin: car.wheelAngle,
+    signalL: car.indicator < 0 ? blink : 0, signalR: car.indicator > 0 ? blink : 0, reverse: car.reverse ? 1 : 0,
     head: on ? 3 : 0.12, tail: car.braking && screen === 'drive' ? 2.4 : car.reverse ? 1.2 : on ? 0.6 : 0.08,
   }, driving && CAMERAS[settings.camera] === 'Cockpit');
 
@@ -282,7 +286,7 @@ function camera(dt, origin) {
     if (cockpit) {
       eye = at(-0.12, -0.34, 1.34 + car.heave); target = at(30, -0.34, 1.0 + car.pitch * 20); shift = portrait ? 0.1 : 0.14; fov += 0.08;
     } else {
-      eye = at(-7.8, 0, car.y < -1 ? 2.7 : 3.2); target = at(7, 0, 1.0); shift = portrait ? 0.08 : 0.4;
+      eye = at(-7.2, 0, 2.7); target = at(7, 0, 1.0); shift = portrait ? 0.08 : 0.4;
       // keep the camera out of walls when turning at corners
       const road = city.constrain(...city.unwarp(eye[0] + origin[0], eye[2] + origin[1]), car.y, -2.6);
       if (road.hit) { const [x, z] = city.warp(road.u, road.v); eye[0] = x - origin[0]; eye[2] = z - origin[1]; }
@@ -323,7 +327,7 @@ function frame(now) {
     stream();
     const origin = [car.x, car.z], cam = camera(dt, origin);
     const fx = Math.sin(car.heading), fz = -Math.cos(car.heading), pos = [];
-    for (const side of [-0.65, 0.65]) pos.push(fx * 2.45 - fz * side, car.y + 0.72, fz * 2.45 + fx * side);
+    for (const side of [-0.68, 0.68]) pos.push(fx * 2.25 - fz * side, car.y + 0.58, fz * 2.25 + fx * side);
     renderer.render({
       ...scene(cam, origin), viewProj: cam.viewProj, mirrorViewProj: cam.mirrorViewProj, eye: cam.eye, sky, time: clock, plane: car.y, origin, fx: { ...settings, volumetric: settings.volumetric !== 'off', motionBlur: settings.motionBlur !== 'off' && screen === 'drive', speed: car.v, car: [car.x - origin[0], car.y + 0.7, car.z - origin[1]], forward: [Math.sin(car.heading), -Math.cos(car.heading)] },
       focus: [fx * 30, car.y, fz * 30],
@@ -332,7 +336,8 @@ function frame(now) {
   }
   if (!$('hud').hidden) {
     dashboard.draw(car, dt);
-    $('hud-speed').textContent = Math.round(car.v * 3.6);
+    const lit = clock * 1.6 % 1 < 0.55;
+    $('hud-speed').textContent = `${lit && car.indicator < 0 ? '◀ ' : ''}${Math.round(car.v * 3.6)}${lit && car.indicator > 0 ? ' ▶' : ''}`;
     $('hud-distance').textContent = formatDistance(car.distance);
     $('hud-time').textContent = formatDuration(car.time);
     const live = car.time > 0 ? (car.distance / car.time) * 3.6 : 0;

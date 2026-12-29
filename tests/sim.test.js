@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCar, stepCar } from '../js/physics.js';
+import { createCar, stepCar, ackermann } from '../js/physics.js';
 import { createTraffic, stepTraffic, resolveContact } from '../js/traffic.js';
 import { createCity, B } from '../js/city.js';
 import { createStore, makeRecord, formatDistance, summarize } from '../js/storage.js';
@@ -66,3 +66,18 @@ test('history: save, reload, delete, clear, draft recovery, corrupt data', () =>
 });
 
 test('distance formatting', () => { assert.equal(formatDistance(999.9), '999 m'); assert.equal(formatDistance(1234), '1.23 km'); });
+
+test('steering: progressive, returns to centre, calmer at speed, Ackermann', () => {
+  for (const s of [-1, 1]) {
+    const slow = run(Object.assign(createCar(), { v: 8 }), { throttle: 0.2, steer: s }, 0.05);
+    assert.ok(Math.abs(slow.steer) < 0.03); // no instant jump
+    run(slow, { throttle: 0.2, steer: s }, 1);
+    const fast = run(Object.assign(createCar(), { v: 50 }), { throttle: 0.5, steer: s }, 1);
+    assert.ok(Math.sign(slow.steer) === s && Math.abs(fast.steer) < Math.abs(slow.steer) / 4);
+    assert.ok(Math.abs(fast.latAccel) <= 8.6 && fast.indicator === s);
+    run(fast, {}, 3);
+    assert.ok(Math.abs(fast.steer) < 0.002 && fast.indicator === 0);
+  }
+  const [l, r] = ackermann(0.3);
+  assert.ok(r > l && l > 0);
+});

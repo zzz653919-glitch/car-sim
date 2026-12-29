@@ -4,7 +4,7 @@ import { clamp, rng } from './math.js';
 
 const KINDS = [['hatch', 4.0, 0.34], ['sport', 4.7, 0.24], ['suv', 4.7, 0.24], ['truck', 7.8, 0.11], ['bus', 10.4, 0.07]];
 const COLORS = [[0.6, 0.02, 0.02], [0.02, 0.08, 0.32], [0.65, 0.66, 0.68], [0.02, 0.02, 0.025], [0.8, 0.8, 0.78], [0.02, 0.2, 0.12], [0.75, 0.4, 0.02], [0.3, 0.02, 0.35], [0.0, 0.3, 0.35]];
-export const PLAYER_LENGTH = 4.7;
+export const PLAYER_LENGTH = 4.6;
 export function createTraffic(city, count = 30, seed = 1, player = { u: 1.75, v: 0 }) {
   const t = { city, count, rand: rng(seed), cars: [], time: 0 };
   for (let i = 0; i < count * 8 && t.cars.length < count; i++) spawn(t, player, -100, 380);

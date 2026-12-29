@@ -67,6 +67,7 @@ const OPTIONS = [
   ['quality', 'Graphics quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]],
   ['headlights', 'Headlights (L)', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]],
   ['sound', 'Sound', [[true, 'On'], [false, 'Off']]],
+  ['sensitivity', 'Steering sensitivity', [['low', 'Low'], ['on', 'Normal'], ['high', 'High']]],
   ['laneAssist', 'Steering assist', [[true, 'On'], [false, 'Off']]],
 ];
 

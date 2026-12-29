@@ -1,9 +1,9 @@
 // Player vehicle: engine, gearbox, drag, brakes, steering and body suspension.
 import { clamp, damp } from './math.js';
-import { LANE, laneCenter, LANES } from './city.js';
+import { LANE, laneCenter, LANES, HALF } from './city.js';
 
 export const SPEC = {
-  mass: 1550, wheelR: 0.34, wheelbase: 2.8, finalDrive: 3.7, gears: [3.6, 2.15, 1.48, 1.12, 0.9, 0.74],
+  mass: 1480, wheelR: 0.36, wheelbase: 2.75, track: 1.8, halfWidth: 1.05, grip: 8.5, finalDrive: 3.92, gears: [3.6, 2.15, 1.48, 1.12, 0.9, 0.74],
   idle: 800, redline: 7000, dragK: 0.39, rolling: 0.013, brakeDecel: 9.6, handbrakeDecel: 6.5, vmax: 240 / 3.6,
 };
 
@@ -49,13 +49,18 @@ export function stepCar(car, input, dt, assist = true, city = null) {
   car.accel = (car.v - prev) / dt;
   car.braking = brake > 0 || handbrake;
 
-  // Steering: less lock at speed so grip is never exceeded.
-  const lock = Math.min(0.55, Math.atan((SPEC.wheelbase * (handbrake ? 6 : 4.8)) / Math.max(1, car.v * car.v)));
-  car.steer = damp(car.steer, steer * lock, steer ? 5 : 8, dt);
-  const dir = car.reverse ? -1 : 1;
-  const yawRate = (dir * car.v * Math.tan(car.steer)) / SPEC.wheelbase;
-  car.heading += yawRate * dt;
-  car.latAccel = car.v * yawRate * dir;
+  // Steering: the driver's hands move at a limited rate, lock shrinks with speed, tyres limit cornering.
+  const sens = input.sensitivity ?? 1, rate = (steer ? 2.4 : 3.6) * dt;
+  car.wheel = (car.wheel ?? 0) + clamp(steer - (car.wheel ?? 0), -rate, rate);
+  const grip = SPEC.grip - brake * 2 + (handbrake ? 0.5 : 0); // braking loads the tyres
+  const lock = Math.min(0.52, Math.atan((SPEC.wheelbase * grip * 0.75) / Math.max(1, car.v * car.v))) * sens;
+  car.steer = damp(car.steer, car.wheel * (0.45 + 0.55 * Math.abs(car.wheel)) * lock, 10, dt);
+  const dir = car.reverse ? -1 : 1, limit = grip / Math.max(car.v, 1);
+  car.yaw = damp(car.yaw ?? 0, clamp((dir * car.v * Math.tan(car.steer)) / SPEC.wheelbase, -limit, limit), 9, dt); // yaw inertia
+  car.heading += car.yaw * dt;
+  car.latAccel = car.v * car.yaw * dir;
+  if (steer) { car.indicator = Math.sign(steer); car.indicatorT = 1.2; }
+  else if ((car.indicatorT = Math.max(0, (car.indicatorT ?? 0) - dt)) === 0) car.indicator = 0;
 
   const ox = car.x, oz = car.z;
   car.x += Math.sin(car.heading) * car.v * dir * dt;
@@ -79,13 +84,23 @@ export function stepCar(car, input, dt, assist = true, city = null) {
   return car;
 }
 
+/** Ackermann: the inner front wheel turns more. Returns [left, right]; positive = right. */
+export function ackermann(steer) {
+  if (Math.abs(steer) < 1e-4) return [steer, steer];
+  const R = SPEC.wheelbase / Math.tan(steer);
+  return [Math.atan(SPEC.wheelbase / (R + SPEC.track / 2)), Math.atan(SPEC.wheelbase / (R - SPEC.track / 2))];
+}
+
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** Keep the car on the street network: kerbs, barriers, ramps and steering assist. */
 function followRoad(car, city, steer, assist, dt) {
   const [u, v] = city.unwarp(car.x, car.z);
-  const road = city.constrain(u, v, car.y, 1.05);
-  car.heading = clamp(wrap(car.heading), -0.35, 0.35); // the street only goes forward
+  const road = city.constrain(u, v, car.y, SPEC.halfWidth);
+  const most = Math.min(0.35, 5.5 / Math.max(car.v, 1)); // sideways speed stays below 5.5 m/s
+  car.heading = clamp(wrap(car.heading), -most, most);
+  const edge = Math.abs(road.u) - (HALF - SPEC.halfWidth - 1.2); // ease away from the kerb
+  if (edge > 0 && car.heading * road.u > 0) car.heading *= Math.exp(-edge * 3 * dt); // the street only goes forward
   if (road.hit) {
     [car.x, car.z] = city.warp(road.u, road.v);
     car.scraping = true;
