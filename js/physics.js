@@ -18,9 +18,21 @@ export function createCar() {
 const torque = (rpm) => (rpm >= SPEC.redline ? 0 : rpm < 2000 ? 240 + (rpm - 800) * 0.075 : rpm < 5200 ? 330 : 330 - (rpm - 5200) * 0.055);
 const rpmFor = (v, gear) => (v / (2 * Math.PI * SPEC.wheelR)) * 60 * SPEC.gears[gear - 1] * SPEC.finalDrive;
 
+/** Returns '' on success, or why Magnetic Mode cannot start. */
+export function toggleMagnetic(car, tune) {
+  if (car.mag) { car.mag = false; return ''; }
+  if (!tune.magnetic) return 'Install magnetic wheels or suspension in the Garage';
+  if ((car.energy ?? tune.capacity) < tune.capacity * 0.1) return 'Not enough energy';
+  car.mag = true;
+  return '';
+}
+
 /** input: { throttle 0..1, brake 0..1, steer -1..1, handbrake bool }. */
 export function stepCar(car, input, dt, assist = true, city = null) {
   const { throttle = 0, brake = 0, steer = 0, handbrake = false } = input;
+  const tune = input.tune ?? { power: 1, vmax: 240, brake: 1, grip: 0, height: 0, roll: 1, capacity: 100 };
+  car.energy = Math.min(car.energy ?? tune.capacity, tune.capacity);
+  const on = car.mag && tune.magnetic && car.energy > 0, wheels = on ? tune.magWheel : 0, susp = on ? tune.magSusp : 0;
   car.shift = Math.max(0, car.shift - dt);
   const up = 2600 + throttle * 3500, down = 1300 + throttle * 1700;
   if (car.reverse) car.gear = 1;
@@ -33,30 +45,37 @@ export function stepCar(car, input, dt, assist = true, city = null) {
   car.rpm = damp(car.rpm, target, 14, dt);
 
   let drive = 0;
-  const vmax = car.reverse ? 30 / 3.6 : SPEC.vmax;
+  const vmax = car.reverse ? 30 / 3.6 : tune.vmax / 3.6;
   if (throttle > 0 && !car.shift && car.v < vmax && car.fuel > 0) {
     drive = (torque(target) * throttle * SPEC.gears[car.gear - 1] * SPEC.finalDrive * 0.88) / SPEC.wheelR;
-    drive = Math.min(drive, SPEC.mass * 7.2); // traction limit
+    drive = Math.min(drive * tune.power * (1 + wheels * 0.14), SPEC.mass * (7.2 + wheels * 1.4)); // traction limit
   }
   const moving = car.v > 0;
   const resist = moving ? SPEC.dragK * car.v * car.v + SPEC.rolling * SPEC.mass * 9.81 + (throttle ? 0 : 500 + car.v * 9) : 0;
-  const stopping = brake * SPEC.brakeDecel + (handbrake ? SPEC.handbrakeDecel : 0);
+  const stopping = brake * SPEC.brakeDecel * tune.brake + (handbrake ? SPEC.handbrakeDecel : 0);
   const prev = car.v;
   const grade = 9.81 * car.slope * (car.reverse ? -1 : 1); // hills pull the car back
   let v = car.v + ((drive - resist) / SPEC.mass - stopping * (input.grip ?? 1) - (moving || drive > 0 ? grade : 0)) * dt;
   if (v < 0.04 && (stopping > 0 || throttle === 0)) v = 0;
-  car.v = clamp(v, 0, SPEC.vmax);
+  car.v = clamp(v, 0, tune.vmax / 3.6);
+  // energy (percent units of capacity): motors and levitation drain it, braking and coasting return it
+  car.drain = on ? 0.8 + wheels * throttle * 2.2 + susp * 0.7 : 0;
+  car.regen = tune.magnetic ? (brake > 0 && prev > 1 ? Math.min(9, (prev * brake) / 4) : on ? 0 : 0.7) : 0;
+  car.energy = clamp(car.energy + (car.regen - car.drain) * dt, 0, tune.capacity);
+  if (car.mag && car.energy <= 0) car.mag = false; // safe fallback to the standard system
+  // ride height: levitation lifts the body, and sits lower again as speed rises
+  car.lift = damp(car.lift ?? 0, tune.height + susp * 0.09 * (1 - 0.55 * Math.min(1, car.v / 60)), 4, dt);
   car.accel = (car.v - prev) / dt;
   car.braking = brake > 0 || handbrake;
 
   // Steering: the driver's hands move at a limited rate, lock shrinks with speed, tyres limit cornering.
   const sens = input.sensitivity ?? 1, rate = (steer ? 2.4 : 3.6) * dt;
   car.wheel = (car.wheel ?? 0) + clamp(steer - (car.wheel ?? 0), -rate, rate);
-  const grip = SPEC.grip - brake * 2 + (handbrake ? 0.5 : 0); // braking loads the tyres
+  const grip = SPEC.grip + tune.grip + wheels * 0.7 + susp * 0.6 - brake * 2 + (handbrake ? 0.5 : 0); // braking loads the tyres
   const lock = Math.min(0.52, Math.atan((SPEC.wheelbase * grip * 0.75) / Math.max(1, car.v * car.v))) * sens;
   car.steer = damp(car.steer, car.wheel * (0.45 + 0.55 * Math.abs(car.wheel)) * lock, 10, dt);
   const dir = car.reverse ? -1 : 1, limit = grip / Math.max(car.v, 1);
-  car.yaw = damp(car.yaw ?? 0, clamp((dir * car.v * Math.tan(car.steer)) / SPEC.wheelbase, -limit, limit), 9, dt); // yaw inertia
+  car.yaw = damp(car.yaw ?? 0, clamp((dir * car.v * Math.tan(car.steer)) / SPEC.wheelbase, -limit, limit), 9 + wheels * 3, dt); // yaw inertia; torque vectoring sharpens it
   car.heading += car.yaw * dt;
   car.latAccel = car.v * car.yaw * dir;
   if (steer) { car.indicator = Math.sign(steer); car.indicatorT = 1.2; }
@@ -78,9 +97,10 @@ export function stepCar(car, input, dt, assist = true, city = null) {
 
   // Sprung body: squat, dive and roll.
   const spring = (p, pv, goal) => { car[pv] += ((goal - car[p]) * 90 - car[pv] * 11) * dt; car[p] += car[pv] * dt; };
-  spring('pitch', 'pitchV', clamp(car.accel * dir * 0.0042, -0.045, 0.03));
-  spring('roll', 'rollV', clamp(car.latAccel * 0.0062, -0.05, 0.05));
-  spring('heave', 'heaveV', Math.sin(car.distance * 1.7) * Math.sin(car.distance * 0.43) * Math.min(car.v / 40, 1) * 0.012);
+  const calm = tune.roll * (susp ? 0.6 : 1);
+  spring('pitch', 'pitchV', calm * clamp(car.accel * dir * 0.0042, -0.045, 0.03));
+  spring('roll', 'rollV', calm * clamp(car.latAccel * 0.0062, -0.05, 0.05));
+  spring('heave', 'heaveV', calm * Math.sin(car.distance * 1.7) * Math.sin(car.distance * 0.43) * Math.min(car.v / 40, 1) * 0.012);
   return car;
 }
 

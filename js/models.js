@@ -39,11 +39,9 @@ function superCar(mesh) {
     mesh.box(s * 0.22, 0.6, 2.265, 0.12, 0.03, 0.04, lamp(19, [0.5, 0.5, 0.5]));
     const turn = lamp(s < 0 ? 17 : 18, [0.3, 0.14, 0.01]);
     mesh.box(s * 0.88, 0.57, -2.0, 0.05, 0.05, 0.2, turn); mesh.box(s * 0.62, 0.66, 2.265, 0.34, 0.03, 0.04, turn); mesh.box(s * 1.155, 0.9, -0.62, 0.015, 0.025, 0.11, turn);
-    mesh.box(s * 0.6, 0.98, 1.98, 0.05, 0.24, 0.12, CARBON); // wing struts
     for (const x of [0.32, 0.46]) mesh.box(s * x, 0.46, 2.28, 0.1, 0.08, 0.07, CHROME);
     for (const z of [-1.45, 1.3]) mesh.box(s * 0.91, 0.46, z + 0.15, 0.06, 0.12, 0.17, { c: [0.02, 0.6, 0.75], r: 0.3, m: 0.5 }); // calipers
   }
-  mesh.box(0, 1.12, 2.02, 2.0, 0.035, 0.3, CARBON); // wing
   mesh.box(0, 0.2, -2.24, 1.9, 0.04, 0.3, CARBON); // splitter
   for (let i = -3; i <= 3; i++) mesh.box(i * 0.2, 0.3, 2.14, 0.025, 0.18, 0.3, CARBON); // diffuser
   for (let i = 0; i < 5; i++) mesh.box(0, 0.875, 1.62 + i * 0.09, 0.6, 0.014, 0.035, BLACK); // engine louvres

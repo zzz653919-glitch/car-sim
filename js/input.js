@@ -11,6 +11,7 @@ export function createInput(actions) {
     if (e.repeat) return;
     if (e.code === 'KeyC') actions.camera();
     if (e.code === 'KeyL') actions.lights();
+    if (e.code === 'KeyM') actions.magnetic();
     if (e.code === 'KeyR') actions.reverse();
     if (e.code === 'Escape' || e.code === 'KeyP') actions.pause();
   });

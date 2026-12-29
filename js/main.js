@@ -3,7 +3,8 @@ import { createCity, B, laneCenter } from './city.js';
 import { buildChunk, unitMeshes } from './cityMesh.js';
 import { vehicleModel, wheelMesh, cockpitMesh, steeringWheelMesh } from './models.js';
 import { TYPES, carMesh, alloyWheel, pickLod } from './fleet.js';
-import { createCar, stepCar, ackermann } from './physics.js';
+import * as U from './upgrades.js';
+import { createCar, stepCar, ackermann, toggleMagnetic } from './physics.js';
 import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
 import { createEnvironment, WEATHERS } from './environment.js';
 import { createStore, summarize, makeRecord, formatDistance, formatDuration, MIN_DISTANCE } from './storage.js';
@@ -34,6 +35,25 @@ let renderer;
 try { renderer = new Renderer($('scene'), adAtlas()); } catch (error) { $('fatal').hidden = false; $('fatal').textContent = `Cannot start 3D graphics: ${error.message}`; throw error; }
 renderer.setQuality(settings.quality);
 renderer.setOptions(settings);
+settings.garage = U.normalize(settings.garage);
+let tune = U.tuneFor(settings.garage), parts, zoom = 1;
+const gear = (mesh) => mesh && mesh.count && renderer.upload(mesh), built = new Map();
+const once = (key, make) => built.get(key) ?? built.set(key, make()).get(key); // geometry cache
+function fit() {
+  const b = settings.garage.build;
+  tune = U.tuneFor(settings.garage);
+  parts = {
+    ...once(`w${b.wheels}`, () => { const w = U.wheelParts(b.wheels, 0.36); return { wheel: gear(w.wheel), halo: gear(w.halo) }; }),
+    spoiler: once(`s${b.spoiler}`, () => gear(U.spoilerMesh(b.spoiler))),
+    glow: once(`u${b.underglow}`, () => gear(U.underglowMesh(b.underglow))),
+    coils: tune.magSusp ? once('coils', () => gear(U.coilMesh())) : null,
+  };
+}
+window.addEventListener('wheel', (e) => { if (screen === 'garage') zoom = Math.min(1.5, Math.max(0.65, zoom + Math.sign(e.deltaY) * 0.08)); }, { passive: true });
+function magnetic() {
+  const why = toggleMagnetic(car, tune);
+  if (why) { $('toast').textContent = why; $('toast').hidden = false; toastTimer = 3; }
+}
 
 // Geometry is built once per type and level of detail, then shared by every car of that type.
 const cached = (m, wheel) => ({ ...m, geo: renderer.upload(m.mesh), wheel: wheel && renderer.upload(wheel) });
@@ -103,11 +123,14 @@ function show(name) {
   if (name === 'pause') $('pause-info').textContent = `${formatDistance(car.distance)} · ${formatDuration(car.time)}${car.distance < MIN_DISTANCE ? ' · too short to save yet' : ''}`;
 }
 
+$('mag-button').onclick = magnetic;
+fit();
 function change(key, value) {
   settings[key] = value;
   store.saveSettings(settings);
   if (key === 'quality') { renderer.setQuality(value); stream(true); }
   if (['reflections', 'shadows', 'textures', 'antialias'].includes(key)) renderer.setOptions(settings);
+  if (key === 'garage') fit();
   if (key === 'traffic') traffic = createTraffic(city, DENSITY[value], 5, playerState());
   if (key === 'headlights') lightsOverride = null;
   if (key === 'time' || key === 'weather') environment.snap();
@@ -148,6 +171,7 @@ const lightsOn = () => lightsOverride ?? (settings.headlights === 'on' || (setti
 function toast(text) { $('toast').textContent = text; $('toast').hidden = false; toastTimer = 1.6; }
 
 const input = createInput({
+  magnetic,
   driving: () => screen === 'drive' || screen === 'pause',
   camera: nextCamera,
   lights: () => { lightsOverride = !lightsOn(); toast(`Headlights ${lightsOverride ? 'on' : 'off'}`); },
@@ -171,6 +195,7 @@ function update(dt) {
   const controls = input.read();
   controls.grip = 1 - 0.2 * (sky?.wet ?? 0); // longer braking on wet roads
   controls.sensitivity = { low: 0.7, high: 1.3 }[settings.sensitivity] ?? 1;
+  controls.tune = tune;
   stepCar(car, controls, dt, settings.laneAssist, city);
   const me = playerState();
   stepTraffic(traffic, me, dt);
@@ -248,17 +273,20 @@ function scene(cam, origin) {
       items.push({ geo: steeringWheel, model: chain(body, translate(-0.36, 0.95, -0.34), rotX(-0.35), rotZ(-(car.wheel ?? 0) * 2.3)), noShadow: true, noMirror: true });
       return;
     }
-    items.push({ geo: m.geo, model: body, paint: color, head: state.head, tail: state.tail, signalL: state.signalL, signalR: state.signalR, reverse: state.reverse, noShadow: lod === 3 });
+    items.push({ geo: m.geo, model: body, paint: color, energy: state.energy, head: state.head, tail: state.tail, signalL: state.signalL, signalR: state.signalR, reverse: state.reverse, noShadow: lod === 3 });
     const turn = ackermann(state.steer);
+    const mine = kind === 'player', energy = state.energy;
+    if (mine) for (const geo of [parts.spoiler, parts.glow, parts.coils]) if (geo) items.push({ geo, model: body, energy: geo === parts.coils ? energy - 0.5 : 1, noShadow: geo !== parts.spoiler });
     for (const [wx, wz, front] of m.wheels) {
-      items.push({ geo: m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
+      if (mine && parts.halo) items.push({ geo: parts.halo, energy, noShadow: true, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(clock * (2 + car.v * 0.5))) });
+      items.push({ geo: mine ? parts.wheel : m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
     }
   };
 
   const driving = screen === 'drive' || screen === 'pause', on = lightsOn();
   const blink = clock * 1.6 % 1 < 0.55 ? 1 : 0;
   add('player', car.x, car.y, car.z, car.heading, Math.atan(car.slope), paint, {
-    heave: car.heave, roll: car.roll, pitch: car.pitch, steer: car.steer, spin: car.wheelAngle,
+    heave: car.heave + car.lift || car.heave, energy: car.mag ? 2 + (car.accel > 0 ? car.accel * 0.25 : 0) + (car.regen > 1 ? 1.5 : 0) : 0.5, roll: car.roll, pitch: car.pitch, steer: car.steer, spin: car.wheelAngle,
     signalL: car.indicator < 0 ? blink : 0, signalR: car.indicator > 0 ? blink : 0, reverse: car.reverse ? 1 : 0,
     head: on ? 3 : 0.12, tail: car.braking && screen === 'drive' ? 2.4 : car.reverse ? 1.2 : on ? 0.6 : 0.08,
   }, driving && CAMERAS[settings.camera] === 'Cockpit');
@@ -308,7 +336,7 @@ function camera(dt, origin) {
     fov += Math.min(car.v / 66, 1) * 0.12;
   } else {
     orbit += dt * 0.14;
-    const d = screen === 'garage' ? 6.6 : 8.4;
+    const d = screen === 'garage' ? 6.8 * zoom : 8.4;
     eye = [cx + Math.sin(orbit) * d, y + (screen === 'garage' ? 1.9 : 2.2), cz + Math.cos(orbit) * d];
     target = [cx, y + 0.9, cz];
     if (!portrait) {
@@ -322,6 +350,15 @@ function camera(dt, origin) {
   return { eye, viewProj, mirrorViewProj: chain(viewProj, translate(0, 2 * y, 0), scale(1, -1, 1)) };
 }
 
+function magPanel() {
+  const e = Math.round(((car.energy ?? tune.capacity) / tune.capacity) * 100), low = e < 20;
+  const state = car.mag ? 'ACTIVE' : car.regen > 0 && e < 100 ? 'RECHARGING' : 'STANDBY';
+  $('mag').classList.toggle('on', !!car.mag);
+  $('mag-title').textContent = `MAGNETIC MODE: ${car.mag ? 'ON' : 'OFF'}`;
+  $('mag-bar').style.width = `${e}%`;
+  $('mag-bar').style.background = low ? '#ff2d6f' : car.regen > 1 ? '#7dff9b' : '#19e6ff';
+  $('mag-info').textContent = `${state} · ${e}% of ${tune.capacity}${low ? ' · LOW ENERGY' : ''}\nUse ${(car.drain ?? 0).toFixed(1)}/s · Regen ${(car.regen ?? 0).toFixed(1)}/s\nSuspension ${car.mag && tune.magSusp ? 'ON' : 'OFF'} · Height ${Math.round((car.lift ?? 0) * 100)} cm\nLevitation ${car.mag && tune.magSusp ? 'ACTIVE' : 'INACTIVE'}`;
+}
 function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
@@ -359,6 +396,7 @@ function frame(now) {
     $('hud-record').textContent = `${formatDistance(Math.max(best.longest, car.distance))} · ${Math.round(Math.max(best.maxSpeed, car.maxSpeed * 3.6))} km/h`;
     $('hud-session').textContent = best.count + 1;
   }
+  if (!$('hud').hidden) magPanel();
   audio.update(car, controls.throttle, screen === 'drive' && settings.sound);
   frames++; fpsTime += dt;
   if (fpsTime >= 1) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }

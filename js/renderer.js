@@ -43,7 +43,7 @@ uniform highp sampler2DShadow uShadow;
 uniform sampler2D uAds, uMirror;
 uniform vec3 uEye, uAmbient, uPaint, uLampPos[2], uLampDir;
 uniform vec2 uScreen;
-uniform float uFog, uHeadGlow, uTailGlow, uBeam, uSignalL, uSignalR, uReverse, uShadowTexel, uShadowOn, uWet, uTime, uPlane, uMirrorOn, uClip, uRain, uTunnel;
+uniform float uFog, uHeadGlow, uTailGlow, uBeam, uSignalL, uSignalR, uReverse, uEnergy, uShadowTexel, uShadowOn, uWet, uTime, uPlane, uMirrorOn, uClip, uRain, uTunnel;
 out vec4 outColor;
 uniform highp sampler2DArray uBase, uNorm, uORM;
 uniform float uScale[9];
@@ -84,6 +84,7 @@ void main(){
   if (kind==16) { emit = vGlow * (step(0.55, fract(uTime*0.6 + vParam.y*7.0))*2.6 + 0.25); base = vGlow*0.05; } // blinking beacons and strips
   if (kind==17 || kind==18) emit = vec3(1.0,0.42,0.02) * (kind==17 ? uSignalL : uSignalR) * 3.5;
   if (kind==19) emit = vec3(0.9,0.95,1.0) * uReverse * 2.5;
+  if (kind==20) { emit = vGlow * max(uEnergy, 0.0); base = vGlow * 0.04; }
   if (kind==8) emit = vec3(1.0,0.75,0.42) * uNight * 3.0;
   if (kind==10) { emit = vGlow * (0.45 + 1.5*uNight); base = vGlow*0.1; }
   if (kind==9) { // procedural windows
@@ -593,7 +594,7 @@ export class Renderer {
         gl.uniform3fv(this.main.u('uPaint'), it.paint || [0.5, 0.5, 0.5]);
         gl.uniform1f(this.main.u('uHeadGlow'), it.head ?? 0.15);
         gl.uniform1f(this.main.u('uTailGlow'), it.tail ?? 0.1);
-        gl.uniform1f(this.main.u('uSignalL'), it.signalL ?? 0); gl.uniform1f(this.main.u('uSignalR'), it.signalR ?? 0); gl.uniform1f(this.main.u('uReverse'), it.reverse ?? 0);
+        gl.uniform1f(this.main.u('uSignalL'), it.signalL ?? 0); gl.uniform1f(this.main.u('uSignalR'), it.signalR ?? 0); gl.uniform1f(this.main.u('uReverse'), it.reverse ?? 0); gl.uniform1f(this.main.u('uEnergy'), it.energy ?? 0.5);
         drawItem(it);
       }
       gl.useProgram(this.inst.p);

@@ -1,3 +1,5 @@
+import { CATALOG, credits, status, install, tuneFor, normalize, bench } from './upgrades.js';
+import { createStore } from './storage.js';
 // Menu screens: history, statistics, settings, garage.
 import { summarize, formatDistance, formatDuration } from './storage.js';
 
@@ -86,7 +88,29 @@ export function renderSettings(settings, change) {
     }))))));
 }
 
+function renderUpgrades(settings, change) {
+  const g = settings.garage, metres = summarize(createStore(window.localStorage).list()).distance;
+  let box = $('upgrades');
+  if (!box) { box = el('div', { id: 'upgrades' }); $('swatches').parentElement.append(box); }
+  const now = bench(tuneFor(g)), stock = bench(tuneFor(normalize())), t = tuneFor(g);
+  const save = () => { change('garage', g); renderUpgrades(settings, change); };
+  box.replaceChildren(
+    el('p', { textContent: `Credits ${Math.max(0, credits(g, metres))} · Driven ${(metres / 1000).toFixed(1)} km` }),
+    el('p', { textContent: `0–100: ${now.sprint.toFixed(1)} s (stock ${stock.sprint.toFixed(1)}) · 100–0: ${now.braking.toFixed(0)} m (stock ${stock.braking.toFixed(0)}) · ${t.vmax} km/h · energy ${t.magnetic ? t.capacity : 0}` }),
+    ...Object.entries(CATALOG).map(([k, list]) => el('div', { className: 'setting' }, el('span', { textContent: k[0].toUpperCase() + k.slice(1) }),
+      el('div', { className: 'segmented' }, ...list.map(([name, price, km], i) => {
+        const s = status(g, k, i, metres);
+        return el('button', { className: s === 'installed' ? 'active' : '', disabled: s === 'locked' || s === 'short',
+          textContent: s === 'locked' ? `${name} · 🔒 ${km} km` : s === 'buy' || s === 'short' ? `${name} · ${price} cr` : name,
+          onclick: () => { if (install(g, k, i, metres)) save(); } });
+      })))),
+    el('div', { className: 'setting' }, el('span', { textContent: `Ride height ${g.ride * 1.5} cm` }), el('div', { className: 'segmented' },
+      ...[-1, 1].map((d) => el('button', { textContent: d < 0 ? 'Lower' : 'Raise', onclick: () => { g.ride = Math.min(3, Math.max(-3, g.ride + d)); save(); } })))),
+  );
+}
+
 export function renderGarage(settings, change) {
+  renderUpgrades(settings, change);
   $('paint-name').textContent = PAINTS[settings.paint]?.[0] ?? '';
   $('swatches').replaceChildren(...PAINTS.map(([name, rgb], i) => el('button', {
     ariaLabel: name, title: name, className: i === settings.paint ? 'active' : '',
