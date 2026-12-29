@@ -208,10 +208,11 @@ function update(dt) {
   stepTraffic(traffic, me, dt);
   hitCooldown -= dt;
   const before = [me.u, me.v];
-  if (resolveContact(traffic, me)) {
+  const contact = resolveContact(traffic, me);
+  if (contact) {
     const road = city.constrain(me.u, me.v, car.y, 1.05);
     [car.x, car.z] = city.warp(road.u, road.v);
-    car.v *= Math.hypot(me.u - before[0], me.v - before[1]) > 0.1 ? 0.8 : 0.97;
+    car.v *= contact.side ? 0.998 : Math.hypot(me.u - before[0], me.v - before[1]) > 0.1 ? 0.8 : 0.97; // a side brush barely slows you
     if (hitCooldown <= 0) { toast('Collision'); hitCooldown = 2; }
   }
   return controls;

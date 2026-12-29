@@ -43,11 +43,13 @@ test('one-way traffic flows without overlapping', () => {
   assert.ok(t.cars.length >= 15 && overlaps < 50, `${t.cars.length} cars, ${overlaps} overlaps`);
 });
 
-test('running into a car pushes the two apart', () => {
-  const t = { cars: [{ u: 3, v: 0, y: 0, du: 1, dv: 0, speed: 5, length: 4.7 }] };
-  const me = { u: 0, v: 0, y: 0, du: 1, dv: 0 };
-  assert.ok(resolveContact(t, me));
-  assert.ok(me.u < 0);
+test('contact uses real widths: side brush pushes sideways, rear hit pushes back', () => {
+  const t = { cars: [{ kind: 'sedan', u: 1.9, p: 0, v: 0, y: 0, speed: 5, length: 4.9 }] };
+  const me = { u: 0, v: 0.5, y: 0 };
+  assert.ok(resolveContact(t, me).side && me.u < 0 && me.v === 0.5);
+  const rear = { u: 1.9, v: -4.5, y: 0 };
+  assert.ok(!resolveContact(t, rear).side && rear.v < -4.5);
+  assert.equal(resolveContact(t, { u: -0.2, v: 0, y: 0 }), null); // 2.1 m apart is a clean pass
 });
 
 test('history: save, reload, delete, clear, draft recovery, corrupt data', () => {
@@ -97,4 +99,31 @@ test('light traffic leaves room to overtake at speed', () => {
     assert.ok(walls / samples < 0.02, `seed ${seed}: ${walls}/${samples}`);
     assert.ok(t.cars.length >= 6 && t.cars.length <= 18, `${t.cars.length}`);
   }
+});
+
+test('free steering: holds any position across the road, no lane snapping', () => {
+  const city = createCity('neon');
+  for (const x of [-10, -5.3, 0.2, 3.5, 10]) {
+    const car = Object.assign(createCar(), { x, v: 30 });
+    for (let i = 0; i < 600; i++) stepCar(car, { throttle: 0.3 }, 1 / 120, true, city);
+    assert.ok(Math.abs(car.x - x) < 0.05, `${x} -> ${car.x}`);
+  }
+  const car = Object.assign(createCar(), { v: 30 });
+  for (let i = 0; i < 480; i++) stepCar(car, { throttle: 0.4, steer: 1 }, 1 / 120, true, city);
+  assert.ok(car.x > 9 && car.x <= 10.3);
+});
+
+test('two cars in neighbouring lanes make room to be passed between', () => {
+  const player = { u: 0, v: -30, speed: 40 }, t = createTraffic(createCity('neon'), 0, 1, player);
+  const make = (lane) => ({ kind: 'sedan', length: 4.9, lane, u: (lane - 2.5) * 3.5, p: 0, v: 0, y: 0, du: 0, dv: 1, v0: 20, speed: 20, a: 0, cooldown: 99, wheelAngle: 0 });
+  t.cars.push(make(2), make(3));
+  let touched = 0;
+  for (let i = 0; i < 360; i++) {
+    player.v += 40 / 120;
+    stepTraffic(t, player, 1 / 120);
+    const me = { u: player.u, v: player.v, y: 0 };
+    if (resolveContact(t, me)) touched++;
+  }
+  assert.equal(touched, 0);
+  assert.ok(player.v > t.cars[0].p + 10);
 });

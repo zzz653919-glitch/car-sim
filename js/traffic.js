@@ -80,7 +80,11 @@ export function stepTraffic(t, player, dt) {
     c.speed = Math.max(0, c.speed + c.a * dt);
     const ahead = lead(c, c.u), move = Math.min(c.speed * dt, Math.max(0, ahead.gap - 0.4));
     if (move < c.speed * dt) c.speed = Math.min(c.speed, ahead.speed);
-    const rate = Math.min(1.6 * dt, move * 0.2), side = clamp(laneCenter(c.lane) - c.u, -rate, rate);
+    // courtesy: move over inside the lane while the player is coming past alongside
+    const gap = c.u - me.u, behind = c.p - me.p;
+    const passing = behind > -6 && behind < 40 && me.speed > c.speed + 1 && Math.abs(gap) > 1 && Math.abs(gap) < 4.5;
+    const goal = clamp(laneCenter(c.lane) + (passing ? Math.sign(gap) * 0.7 : 0), laneCenter(0) - 0.4, laneCenter(LANES - 1) + 0.4);
+    const rate = Math.min(1.6 * dt, move * 0.2), side = clamp(goal - c.u, -rate, rate);
     c.u += side; c.p += move; c.v = c.p;
     const l = Math.hypot(side, move) || 1;
     c.du = move ? side / l : 0; c.dv = move ? move / l : 1;
@@ -90,21 +94,25 @@ export function stepTraffic(t, player, dt) {
   if (t.cars.length < t.count) me.speed > 15 ? spawn(t, player, 180, 440) : spawn(t, player, -129, 440);
 }
 
+/** Real body widths in metres. */
+export const WIDTHS = { sports: 2, sedan: 1.92, suv: 2.04, coupe: 1.9, ev: 1.94, city: 1.76, wagon: 1.9, truck: 2.5, bus: 2.55 };
+export const PLAYER_WIDTH = 2.1;
+
 /**
- * Separate the player from any vehicle it touches, using circles along each body.
- * `me` = {u, v, y, du, dv}. Mutates me.u / me.v and returns the vehicle hit.
+ * Box contact between the player and traffic. `me` = {u, v, y}. Pushes out along the
+ * shallower axis only, so a brush along the side never throws the car forward or back.
  */
 export function resolveContact(t, me) {
   let hit = null;
-  const circles = (o, len) => { const n = Math.ceil(len / 2), out = []; for (let i = 0; i < n; i++) { const s = -len / 2 + 1 + (i * (len - 2)) / (n - 1); out.push([o.u + o.du * s, o.v + o.dv * s]); } return out; };
   for (const c of t.cars) {
-    if (Math.abs(c.y - me.y) > 3 || Math.hypot(c.u - me.u, c.v - me.v) > 9) continue;
-    let best = 0, nu = 0, nv = 0;
-    for (const a of circles(me, PLAYER_LENGTH)) for (const b of circles(c, c.length)) {
-      const du = a[0] - b[0], dv = a[1] - b[1], d = Math.hypot(du, dv), overlap = 1.86 - d;
-      if (overlap > best) { best = overlap; nu = du / (d || 1); nv = dv / (d || 1); }
-    }
-    if (best > 0) { me.u += nu * (best + 0.02); me.v += nv * (best + 0.02); c.speed *= 0.6; c.p = c.v; hit = c; }
+    const du = me.u - c.u, dv = me.v - c.v;
+    const x = (PLAYER_WIDTH + (WIDTHS[c.kind] ?? 2)) / 2 - Math.abs(du), z = (PLAYER_LENGTH + c.length) / 2 - Math.abs(dv);
+    if (Math.abs(c.y - me.y) > 3 || x <= 0 || z <= 0) continue;
+    const side = x < z;
+    if (side) me.u += Math.sign(du || 1) * (x + 0.02);
+    else { me.v += Math.sign(dv || 1) * (z + 0.02); c.speed *= 0.6; }
+    c.p = c.v;
+    hit = { car: c, side };
   }
   return hit;
 }
