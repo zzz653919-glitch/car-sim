@@ -1,3 +1,4 @@
+import { drive, HANDLING } from '../js/traffic.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCar, stepCar, ackermann } from '../js/physics.js';
@@ -114,11 +115,11 @@ test('free steering: holds any position across the road, no lane snapping', () =
 });
 
 test('two cars in neighbouring lanes make room to be passed between', () => {
-  const player = { u: 0, v: -30, speed: 40 }, t = createTraffic(createCity('neon'), 0, 1, player);
+  const player = { u: 0, v: -100, speed: 40 }, t = createTraffic(createCity('neon'), 0, 1, player);
   const make = (lane) => ({ kind: 'sedan', length: 4.9, lane, u: (lane - 2.5) * 3.5, p: 0, v: 0, y: 0, du: 0, dv: 1, v0: 20, speed: 20, a: 0, cooldown: 99, wheelAngle: 0 });
   t.cars.push(make(2), make(3));
   let touched = 0;
-  for (let i = 0; i < 360; i++) {
+  for (let i = 0; i < 960; i++) {
     player.v += 40 / 120;
     stepTraffic(t, player, 1 / 120);
     const me = { u: player.u, v: player.v, y: 0 };
@@ -126,4 +127,26 @@ test('two cars in neighbouring lanes make room to be passed between', () => {
   }
   assert.equal(touched, 0);
   assert.ok(player.v > t.cars[0].p + 10);
+});
+
+test('traffic steers like a car: wheels first, smooth path, settles, heavy is slower', () => {
+  const times = {};
+  for (const kind of Object.keys(HANDLING)) for (const speed of [10, 30]) for (const dir of [-1, 1]) {
+    const c = { kind, u: 0, p: 0, wheelAngle: 0, a: 0 }, dt = 1 / 60;
+    let lateral = 0, jerk = 0, over = 0, reached = 0;
+    for (let i = 0; i < 1200; i++) {
+      const before = c.u;
+      drive(c, dir * 3.5, speed * dt, dt);
+      const side = (c.u - before) / dt;
+      jerk = Math.max(jerk, Math.abs(side - lateral) / dt); lateral = side;
+      over = Math.max(over, c.u * dir - 3.5);
+      if (!reached && c.u * dir > 3.2) reached = i * dt;
+      assert.ok(Math.abs(c.heading) < 0.25 && Math.abs(c.roll) < 0.05);
+      if (i === 2) assert.ok(c.steer * dir > 0 && Math.abs(c.u) < 0.01); // front wheels move before the body does
+    }
+    assert.ok(reached && over < 0.35 && jerk < 6, `${kind} ${speed}: reached ${reached}, over ${over}, jerk ${jerk}`);
+    assert.ok(Math.abs(c.u - dir * 3.5) < 0.05 && Math.abs(c.steer) < 0.002 && Math.abs(c.roll) < 0.002);
+    times[kind + speed] = reached;
+  }
+  assert.ok(times.bus10 > times.sports10);
 });

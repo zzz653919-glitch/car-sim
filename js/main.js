@@ -7,6 +7,8 @@ import { activeWing, frontFlaps } from './hypercar.js';
 import * as U from './upgrades.js';
 import { createCar, stepCar, ackermann, toggleMagnetic } from './physics.js';
 import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
+import { createGlass } from './weather.js';
+import { DRONES, droneMesh, rotorMesh, createDrones, stepDrones, droneItems } from './drones.js';
 import { createEnvironment, WEATHERS } from './environment.js';
 import { createStore, summarize, makeRecord, formatDistance, formatDuration, MIN_DISTANCE } from './storage.js';
 import { Dashboard } from './dashboard.js';
@@ -80,7 +82,26 @@ const lampMesh = (color) => { const m = new Mesh(); m.box(0, 0.5, 0, 1, 1, 1, { 
 const units = Object.fromEntries(Object.entries(unitMeshes()).map(([k, m]) => [k, renderer.upload(m)]));
 
 const dashboard = new Dashboard($('cluster'));
-const audio = createAudio();
+const audio = createAudio(), glass = createGlass();
+const droneModels = Object.fromEntries(Object.entries(DRONES).map(([k, d]) => [k, { body: renderer.upload(droneMesh(k)), rotor: renderer.upload(rotorMesh(d.rotor)) }]));
+let drones = createDrones(18, 40), spray = null;
+const bolt = (() => { const m = new Mesh(), r = [0, 3, -2, 4, 1, -3, 0, 2]; r.forEach((x, i) => m.box(x + (r[i + 1] ?? x) / 4, 95 - i * 9, 0, 0.7, 10, 0.7, { c: [0.85, 0.9, 1], r: 0.2, k: K.NEON })); return renderer.upload(m); })();
+let boltSide = 0;
+
+/** Water thrown up behind the wheels of every nearby car on a wet road. */
+function waterSpray(cars, origin) {
+  const data = [];
+  if (sky.wet > 0.35) for (const c of cars) {
+    if (c.speed < 8) continue;
+    for (let i = 0; i < 40; i++) {
+      const age = (clock * 2.2 + i * 0.137) % 1, side = i % 2 ? 0.85 : -0.85, size = 0.025 + age * 0.05;
+      data.push(size, 0, 0, 0, size, 0, 0, 0, size * 3, c.x + side * (1 + age * 0.5) - origin[0] + Math.sin(i * 7.3) * age * 0.4,
+        0.1 + Math.sin(age * 3.1) * (0.2 + (i % 5) * 0.09) * Math.min(1, c.speed / 40), c.z + 1.6 + age * Math.min(9, c.speed * 0.14) - origin[1],
+        0.25, 0.32, 0.45, 0.25, 0.32, 0.45, K.HOLO, i / 40);
+    }
+  }
+  return data.length ? renderer.batch(units.box, new Float32Array(data)) : null;
+}
 const environment = createEnvironment();
 const chunks = new Map(), queue = [];
 let city = createCity(settings.seed), car, traffic, sky;
@@ -141,6 +162,10 @@ function change(key, value) {
     zoom = { Wheel: 0.5, Lights: 0.55 }[value] ?? 1;
     if (!spin) orbit = { Wheel: 1.75, Lights: 2.75 }[value] ?? 2.3;
     return;
+  }
+  if (key === 'weatherReset') {
+    Object.assign(settings, { weather: 'rain', rainLevel: 'auto', fogLevel: 'auto', weatherSpeed: 'on', thunder: 'on' });
+    store.saveSettings(settings); environment.snap(); return;
   }
   settings[key] = value;
   store.saveSettings(settings);
@@ -212,7 +237,7 @@ function update(dt) {
   const controls = input.read();
   controls.grip = 1 - 0.2 * (sky?.wet ?? 0); // longer braking on wet roads
   controls.sensitivity = { low: 0.7, high: 1.3 }[settings.sensitivity] ?? 1;
-  controls.tune = tune;
+  controls.tune = { ...tune, grip: tune.grip - 1.4 * sky.wet, brake: tune.brake * (1 - 0.1 * sky.wet) }; // wet road
   stepCar(car, controls, dt, settings.laneAssist, city);
   const me = playerState();
   stepTraffic(traffic, me, dt);
@@ -315,11 +340,11 @@ function scene(cam, origin) {
   }, driving && CAMERAS[settings.camera] === 'Cockpit');
 
   for (const t of traffic.cars) {
-    const [x, z] = city.warp(t.u, t.v), shift = laneCenter(t.lane) - t.u, on = Math.abs(shift) > 0.15 ? blink : 0;
+    const [x, z] = city.warp(t.u, t.v), shift = laneCenter(t.next ?? t.lane) - t.u, on = t.next !== undefined || Math.abs(shift) > 0.9 ? blink : 0;
     t.lod = pickLod(t.lod, Math.hypot(x - origin[0] - eye[0], z - origin[1] - eye[2]));
     if (Math.hypot(x - car.x, z - car.z) > 330) continue;
     add(t.kind, x, 0, z, city.headingOf(t.du, t.dv), 0, t.color, {
-      heave: t.lod < 3 ? Math.sin(t.wheelAngle * 0.5 + t.p) * 0.006 : 0, roll: t.du * 0.12, pitch: t.braking ? -0.012 : 0, steer: Math.atan(t.du * 2.5),
+      heave: t.lod < 3 ? t.heave ?? 0 : 0, roll: t.lod < 3 ? t.roll ?? 0 : 0, pitch: t.pitch ?? 0, steer: t.steer ?? 0,
       signalL: shift < 0 ? on : 0, signalR: shift > 0 ? on : 0, spin: t.wheelAngle, head: sky.night > 0.3 ? 3 : 0.12, tail: t.braking ? 2.4 : sky.night > 0.3 ? 0.6 : 0.08,
     }, false, t.lod);
   }
@@ -334,6 +359,12 @@ function scene(cam, origin) {
   beam(ax, az, lightsOn());
   for (const t of traffic.cars) { const x = t.u - origin[0], z = -t.v - origin[1]; if (Math.hypot(x - ax, z - az) < 70) beam(x, z, sky.night > 0.3); }
   const lights = near.sort((a, b) => a.d - b.d).slice(0, 14);
+  items.push(...droneItems(drones, droneModels, origin, -car.z));
+  if (sky.flash > 0.25) items.push({ geo: bolt, model: translate(car.x + boltSide * 60 - origin[0], 0, car.z - 150 - origin[1]), noShadow: true, noMirror: true });
+  if (spray) renderer.release(spray);
+  const wetCars = traffic.cars.filter((t) => Math.abs(-t.v - car.z) < 45).slice(0, 6).map((t) => ({ x: t.u, z: -t.v, speed: t.speed }));
+  spray = waterSpray([{ x: car.x, z: car.z, speed: car.v }, ...wetCars], origin);
+  if (spray) batches.push({ batch: spray, offset: [0, 0, 0], transparent: true, shadow: false, mirror: false });
   return { items, batches, lights };
 }
 
@@ -380,13 +411,18 @@ function magPanel() {
   $('mag-title').textContent = `MAGNETIC MODE: ${car.mag ? 'ON' : 'OFF'}`;
   $('mag-bar').style.width = `${e}%`;
   $('mag-bar').style.background = low ? '#ff2d6f' : car.regen > 1 ? '#7dff9b' : '#19e6ff';
-  $('mag-info').textContent = `${state} · ${e}% of ${tune.capacity}${low ? ' · LOW ENERGY' : ''}\nUse ${(car.drain ?? 0).toFixed(1)}/s · Regen ${(car.regen ?? 0).toFixed(1)}/s\nSuspension ${car.mag && tune.magSusp ? 'ON' : 'OFF'} · Height ${Math.round((car.lift ?? 0) * 100)} cm\nLevitation ${car.mag && tune.magSusp ? 'ACTIVE' : 'INACTIVE'}\nAWD hybrid · Boost (B) ${car.boost ? 'ON' : 'OFF'}\nAero ${Math.round((car.aero ?? 0) * 100)}%${(car.airbrake ?? 0) > 0.5 ? ' · AIRBRAKE' : ''}`;
+  $('mag-info').textContent = `${state} · ${e}% of ${tune.capacity}${low ? ' · LOW ENERGY' : ''}\nUse ${(car.drain ?? 0).toFixed(1)}/s · Regen ${(car.regen ?? 0).toFixed(1)}/s\nSuspension ${car.mag && tune.magSusp ? 'ON' : 'OFF'} · Height ${Math.round((car.lift ?? 0) * 100)} cm\nLevitation ${car.mag && tune.magSusp ? 'ACTIVE' : 'INACTIVE'}\nWeather: ${sky.label}\nAWD hybrid · Boost (B) ${car.boost ? 'ON' : 'OFF'}\nAero ${Math.round((car.aero ?? 0) * 100)}%${(car.airbrake ?? 0) > 0.5 ? ' · AIRBRAKE' : ''}`;
 }
 function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   let controls = { throttle: 0 };
-  if (screen !== 'pause') { clock += dt; sky = environment.update(settings, dt); }
+  if (screen !== 'pause') {
+    clock += dt; sky = environment.update(settings, dt);
+    stepDrones(drones, -car.z, dt);
+    for (const strike of environment.takeStrikes()) { boltSide = strike.side; if (settings.sound) audio.thunder(strike.distance); }
+    glass(sky.rain, screen === 'drive' && CAMERAS[settings.camera] === 'Cockpit', dt);
+  }
   if (screen === 'drive') {
     accumulator += dt;
     while (accumulator >= STEP) { controls = update(STEP); accumulator -= STEP; }
@@ -430,7 +466,7 @@ function frame(now) {
 window.__sim = {
   get car() { return car; }, get city() { return city; }, get traffic() { return traffic; }, get screen() { return screen; },
   get fps() { return fps; }, get needle() { return dashboard.shown.speed; }, get chunks() { return chunks.size; }, get stats() { return renderer.stats; },
-  get pooled() { return renderer.pool.length; },
+  get drones() { return drones.drones; }, get pooled() { return renderer.pool.length; },
   teleport(u, v, heading = 0, y = 0) { [car.x, car.z] = city.warp(u, v); car.heading = camHeading = heading; car.y = y; car.v = 0; stream(true); traffic = createTraffic(city, traffic.count, 9, playerState()); },
 };
 

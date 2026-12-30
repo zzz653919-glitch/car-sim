@@ -20,6 +20,16 @@ export function createAudio() {
     engine.start(); engine2.start(); noise.start();
   }
   return {
+    /** Rolling noise: later and quieter the farther the strike. */
+    thunder(distance) {
+      if (!ctx) return;
+      const length = 2.8, buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * length), ctx.sampleRate), data = buffer.getChannelData(0);
+      for (let i = 0, low = 0; i < data.length; i++) { low = low * 0.985 + (Math.random() * 2 - 1) * 0.12; data[i] = low * Math.exp((-3 * i) / data.length) * (0.7 + 0.3 * Math.sin(i / 2300)); }
+      const source = ctx.createBufferSource(), level = ctx.createGain();
+      source.buffer = buffer; level.gain.value = Math.min(0.9, 260 / distance);
+      source.connect(level).connect(ctx.destination);
+      source.start(ctx.currentTime + distance / 343);
+    },
     update(car, throttle, audible) {
       if (!ctx) { if (!audible) return; init(); if (!ctx) return; }
       if (audible && ctx.state === 'suspended') ctx.resume();

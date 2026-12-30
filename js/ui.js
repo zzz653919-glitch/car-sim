@@ -54,7 +54,12 @@ export function renderStats(store) {
 
 const OPTIONS = [
   ['time', 'Time of day', [['night', 'Night'], ['sunset', 'Sunset'], ['sunrise', 'Sunrise'], ['auto', 'Cycle']]],
-  ['weather', 'Weather', [['clear', 'Clear'], ['rain', 'Rain'], ['storm', 'Heavy rain'], ['fog', 'Fog'], ['auto', 'Cycle']]],
+  ['weather', 'Weather', [['auto', 'Dynamic'], ['clear', 'Clear'], ['cloudy', 'Cloudy'], ['rain', 'Light rain'], ['heavy', 'Heavy rain'], ['nightrain', 'Night rain'], ['fog', 'Fog'], ['storm', 'Thunderstorm']]],
+  ['rainLevel', 'Rain intensity', [['auto', 'Auto'], ['0.25', 'Low'], ['0.6', 'Medium'], ['1', 'High']]],
+  ['fogLevel', 'Fog density', [['auto', 'Auto'], ['0.0015', 'Thin'], ['0.005', 'Medium'], ['0.009', 'Dense']]],
+  ['weatherSpeed', 'Weather transition', [['low', 'Slow'], ['on', 'Normal'], ['high', 'Fast']]],
+  ['thunder', 'Thunder and lightning', [['on', 'On'], ['off', 'Off']]],
+  ['weatherReset', 'Weather settings', [['go', 'Reset']]],
   ['traffic', 'Traffic', [['off', 'None'], ['light', 'Low'], ['medium', 'Medium'], ['heavy', 'High']]],
   ['bloom', 'Bloom strength', [['off', 'Off'], ['low', 'Low'], ['on', 'Normal'], ['strong', 'Strong']]],
   ['bloomThreshold', 'Bloom threshold', [['low', 'Low'], ['on', 'Normal'], ['high', 'High']]],

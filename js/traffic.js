@@ -11,6 +11,40 @@ export function createTraffic(city, count = 30, seed = 1, player = { u: 1.75, v:
   return t;
 }
 
+// wheelbase m, wheel radius m, steering rate rad/s, anticipation s, lateral limit m/s², roll rad per m/s², spring, damper
+export const HANDLING = {
+  sports: [2.7, 0.35, 0.35, 1.3, 2.4, 0.0035, 110, 15], coupe: [2.65, 0.34, 0.32, 1.35, 2.3, 0.004, 100, 14],
+  sedan: [2.98, 0.34, 0.25, 1.6, 1.9, 0.0055, 80, 13], wagon: [2.94, 0.35, 0.23, 1.65, 1.8, 0.0058, 75, 12],
+  ev: [3.07, 0.36, 0.28, 1.5, 2, 0.004, 95, 14], city: [2.3, 0.31, 0.3, 1.45, 1.9, 0.0065, 70, 11],
+  suv: [2.93, 0.41, 0.2, 1.8, 1.6, 0.0085, 55, 10], truck: [5, 0.5, 0.12, 2.4, 1, 0.009, 40, 10], bus: [6.2, 0.5, 0.1, 2.6, 0.9, 0.008, 35, 9],
+};
+
+/**
+ * Bicycle-model steering: the driver aims at a point ahead, the front wheels turn at a limited
+ * rate, and the body moves only where the wheels take it. `move` is the distance rolled this step.
+ */
+export function drive(c, goal, move, dt) {
+  const [base, radius, rate, look, latMax, rollGain, stiff, damper] = HANDLING[c.kind] ?? HANDLING.sedan;
+  const style = c.style ?? 1, v = move / dt;
+  c.heading ??= 0; c.steer ??= 0; c.goal ??= c.u;
+  c.goal += (goal - c.goal) * (1 - Math.exp(-dt * 2 / (look * style))); // the intention eases in
+  const aim = clamp(Math.atan((c.goal - c.u) / Math.max(8, v * look * style * 0.8)), -0.18, 0.18);
+  const limit = latMax / Math.max(v, 1), yawWanted = clamp((aim - c.heading) / (look * style * 0.3), -limit, limit);
+  const wanted = clamp(Math.atan((base * yawWanted) / Math.max(v, 2)), -0.4, 0.4);
+  c.steer += clamp((wanted - c.steer) * 8, -rate / style, rate / style) * dt;
+  const yaw = (v * Math.tan(c.steer)) / base;
+  c.heading += yaw * dt;
+  const course = c.heading + Math.atan(0.5 * Math.tan(c.steer));
+  c.u += move * Math.sin(course); c.p += move * Math.cos(course); c.v = c.p;
+  c.du = Math.sin(c.heading); c.dv = Math.cos(c.heading);
+  c.latAccel = v * yaw;
+  const spring = (key, vel, to) => { c[vel] = (c[vel] ?? 0) + ((to - (c[key] ?? 0)) * stiff - (c[vel] ?? 0) * damper) * dt; c[key] = (c[key] ?? 0) + c[vel] * dt; };
+  spring('roll', 'rollV', clamp(c.latAccel * rollGain, -0.045, 0.045));
+  spring('pitch', 'pitchV', clamp((c.a ?? 0) * rollGain * 0.7, -0.035, 0.022));
+  spring('heave', 'heaveV', -Math.abs(c.latAccel) * rollGain * 0.5);
+  c.wheelAngle = (c.wheelAngle + move / radius) % (Math.PI * 2);
+}
+
 export const SPACING = { sameLane: 70, window: 35, playerAhead: 180, playerBehind: 120 };
 const abreast = (cars, p, range, self) => cars.filter((c) => c !== self && Math.abs(c.p - p) < range).length;
 
@@ -18,12 +52,12 @@ function spawn(t, player, min, max) {
   const r = t.rand, lane = Math.floor(r() * LANES), p = player.v + min + r() * (max - min), u = laneCenter(lane);
   // never close to the player, never bumper to bumper, never more than two side by side
   if (p - player.v < (min > 0 ? SPACING.playerAhead : 45) && player.v - p < SPACING.playerBehind) return;
-  if (t.cars.some((c) => c.lane === lane && Math.abs(c.p - p) < SPACING.sameLane) || abreast(t.cars, p, SPACING.window) > 1) return;
+  if (t.cars.some((c) => (c.lane === lane || c.next === lane || Math.abs(c.u - u) < 2.6) && Math.abs(c.p - p) < SPACING.sameLane) || abreast(t.cars, p, SPACING.window) > 1) return;
   let pick = r(), kind = KINDS[0];
   for (const k of KINDS) { pick -= k[2]; if (pick <= 0) { kind = k; break; } }
   const v0 = (kind[1] > 6 ? 45 + r() * 20 : 50 + r() * 65) / 3.6;
   t.cars.push({ kind: kind[0], length: kind[1], color: COLORS[Math.floor(r() * COLORS.length)], lane, p, u, v: p, y: 0, du: 0, dv: 1,
-    v0, speed: v0 * 0.9, a: 0, cooldown: 2 + r() * 5, braking: false, wheelAngle: 0 });
+    v0, style: 0.85 + r() * 0.3, speed: v0 * 0.9, a: 0, cooldown: 2 + r() * 5, braking: false, wheelAngle: 0 });
 }
 
 export function idm(v, desired, gap, leadV) {
@@ -57,23 +91,29 @@ export function stepTraffic(t, player, dt) {
     let gap = Infinity, speed = 0;
     for (const o of objects) {
       const g = o.p - c.p - (c.length + o.length) / 2;
-      if (o !== c && o.p > c.p && Math.abs(o.u - u) < 2.1 && g < gap) { gap = g; speed = o.speed; }
+      if (o !== c && o.p > c.p && Math.abs(o.u - u) < 2.6 && g < gap) { gap = g; speed = o.speed; }
     }
     return { gap, speed };
   };
   for (const c of t.cars) {
-    const ahead = lead(c, c.u);
+    let ahead = lead(c, c.u);
+    const target = laneCenter(c.lane);
+    if (Math.abs(target - c.u) > 0.5) { const there = lead(c, target); if (there.gap < ahead.gap) ahead = there; }
     c.a = idm(c.speed, c.v0, ahead.gap, ahead.speed);
     // a third car drawing level would form a wall: the one behind eases off
-    const beside = t.cars.filter((o) => o !== c && o.p >= c.p && o.p - c.p < 30);
+    const beside = t.cars.filter((o) => o !== c && o.p >= c.p && o.p - c.p < 36);
     if (beside.length > 1 && c.p > player.v - 20) c.a = Math.min(c.a, c.speed > 8 ? -1.5 : 0);
     c.braking = c.a < -1.2;
     c.cooldown -= dt;
-    if (c.a < -0.3 && c.cooldown <= 0) {
-      const lane = [c.lane - 1, c.lane + 1].find((l) => l >= 0 && l < LANES && !(Math.abs(laneCenter(l) - me.u) < 2.4 && c.p > me.p - 25 && c.p - me.p < 60 + Math.max(0, me.speed - c.speed) * 4) && // never cut in front of the player
-        !objects.some((o) => o !== c && Math.abs(o.u - laneCenter(l)) < 2.4 && o.p - c.p < 25 && c.p - o.p < 18 + Math.max(0, o.speed - c.speed) * 2.5));
-      if (lane !== undefined) c.lane = lane;
-      c.cooldown = 3;
+    const free = (l) => !(Math.abs(laneCenter(l) - me.u) < 2.4 && c.p > me.p - 25 && c.p - me.p < 60 + Math.max(0, me.speed - c.speed) * 4) && // never cut in front of the player
+      !objects.some((o) => o !== c && (Math.abs(o.u - laneCenter(l)) < 2.4 || o.lane === l || o.next === l) && o.p - c.p < 30 && c.p - o.p < 22 + Math.max(0, o.speed - c.speed) * 3);
+    if (c.next !== undefined) { // blinker first, then look again and go
+      c.wait -= dt;
+      if (c.wait <= 0) { if (free(c.next)) c.lane = c.next; c.next = undefined; }
+    } else if (c.a < -0.3 && c.cooldown <= 0) {
+      const lane = [c.lane - 1, c.lane + 1].find((l) => l >= 0 && l < LANES && free(l));
+      if (lane !== undefined) { c.next = lane; c.wait = 0.9 * (c.style ?? 1); }
+      c.cooldown = 5;
     }
   }
   for (const c of t.cars) {
@@ -82,13 +122,8 @@ export function stepTraffic(t, player, dt) {
     if (move < c.speed * dt) c.speed = Math.min(c.speed, ahead.speed);
     // courtesy: move over inside the lane while the player is coming past alongside
     const gap = c.u - me.u, behind = c.p - me.p;
-    const passing = behind > -6 && behind < 40 && me.speed > c.speed + 1 && Math.abs(gap) > 1 && Math.abs(gap) < 4.5;
-    const goal = clamp(laneCenter(c.lane) + (passing ? Math.sign(gap) * 0.7 : 0), laneCenter(0) - 0.4, laneCenter(LANES - 1) + 0.4);
-    const rate = Math.min(1.6 * dt, move * 0.2), side = clamp(goal - c.u, -rate, rate);
-    c.u += side; c.p += move; c.v = c.p;
-    const l = Math.hypot(side, move) || 1;
-    c.du = move ? side / l : 0; c.dv = move ? move / l : 1;
-    c.wheelAngle = (c.wheelAngle + move / 0.34) % (Math.PI * 2);
+    const passing = behind > -6 && behind < Math.max(45, (me.speed - c.speed) * 4.5) && me.speed > c.speed + 1 && Math.abs(gap) > 1 && Math.abs(gap) < 4.5;
+    drive(c, clamp(laneCenter(c.lane) + (passing ? Math.sign(gap) * 0.7 : 0), laneCenter(0) - 0.4, laneCenter(LANES - 1) + 0.4), move, dt);
   }
   t.cars = t.cars.filter((c) => c.p > player.v - 130 && c.p < player.v + 450);
   if (t.cars.length < t.count) me.speed > 15 ? spawn(t, player, 180, 440) : spawn(t, player, -129, 440);
