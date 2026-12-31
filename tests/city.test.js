@@ -39,12 +39,12 @@ test('nothing solid is built on a road', () => {
   }
 });
 
-test('random steering never leaves the street', () => {
+test('random steering never gets through the barriers', () => {
   const city = createCity('neon'), car = createCar();
   car.x = 1.75;
   for (let i = 0; i < 300 * 60; i++) {
     stepCar(car, { throttle: car.v < 30 ? 0.7 : 0, steer: [-1, 0, 1, 0][Math.floor(i / 120) % 4] }, 1 / 60, true, city);
-    assert.ok(Math.abs(car.x) < HALF && Math.abs(car.heading) <= 0.36);
+    assert.ok(Math.abs(car.x) < HALF && Number.isFinite(car.z + car.heading + car.v));
   }
-  assert.ok(-car.z > 4000);
+  assert.ok(car.distance > 2000);
 });

@@ -114,3 +114,14 @@ input { font: inherit; color: inherit; background: rgba(255,255,255,.07); border
 [data-screen="garage"] > * { position: fixed; left: auto; right: 12px; top: 12px; bottom: 12px; width: 320px; max-height: none; margin: 0; transform: none; overflow-y: auto; }
 #upgrades { max-height: none; }
 @media (max-width: 700px) { [data-screen="garage"] > * { left: 8px; right: 8px; top: 52vh; width: auto; } }
+
+#telemetry { position: fixed; left: 12px; top: 72px; width: 236px; padding: 8px 10px; border: 1px solid rgba(25,230,255,.35); border-radius: 10px; background: rgba(8,10,24,.72); color: #dffaff; font: 11px/1.45 ui-monospace, monospace; pointer-events: none; font-variant-numeric: tabular-nums; }
+#telemetry dl { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; margin-bottom: 6px; }
+#telemetry dt, #telemetry th { color: #8b97a8; font-weight: 400; text-align: left; }
+#telemetry dd { text-align: right; white-space: nowrap; }
+#telemetry table { width: 100%; border-collapse: collapse; }
+#telemetry td, #telemetry thead th { text-align: right; }
+#telemetry td.hot { color: #ff6a5e; } #telemetry td.cold { color: #5aa9ff; }
+@media (max-width: 900px), (max-height: 620px) { #telemetry { top: 110px; width: 190px; font-size: 9px; padding: 5px 7px; } }
+.hud-buttons { flex-wrap: wrap; justify-content: flex-end; max-width: 60vw; }
+@media (max-width: 700px) { .hud-buttons { top: 66px; max-width: calc(100vw - 24px); } #mag { top: 160px; } #telemetry { top: 160px; } }

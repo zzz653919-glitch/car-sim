@@ -1,5 +1,6 @@
 import { CATALOG, CARS, fits, install, undo, tuneFor, normalize, bench } from './upgrades.js';
 // Menu screens: history, statistics, settings, garage.
+import { MODES, ADJUSTABLE, setup } from './vehicle/modes.js';
 import { summarize, formatDistance, formatDuration } from './storage.js';
 
 export const PAINTS = [['Crimson', [0.45, 0.008, 0.012]], ['Midnight blue', [0.012, 0.045, 0.22]], ['Pearl white', [0.78, 0.79, 0.8]], ['Graphite', [0.07, 0.08, 0.095]], ['Silver', [0.42, 0.45, 0.48]], ['Racing green', [0.008, 0.11, 0.06]], ['Sunburst', [0.85, 0.38, 0.008]], ['Obsidian black', [0.008, 0.008, 0.011]], ['Gunmetal', [0.09, 0.11, 0.13]], ['Dark titanium', [0.16, 0.14, 0.12]], ['Electric blue', [0.004, 0.13, 0.8]], ['Neon cyan', [0.0, 0.55, 0.62]], ['Deep purple', [0.11, 0.008, 0.26]], ['Metallic red', [0.62, 0.012, 0.02]], ['Chameleon', [0.2, 0.05, 0.35]]];
@@ -53,6 +54,9 @@ export function renderStats(store) {
 }
 
 const OPTIONS = [
+  ['mode', 'Driving mode (V)', Object.entries(MODES).map(([id, m]) => [id, m.label])],
+  ['manual', 'Transmission (G)', [[false, 'Automatic'], [true, 'Manual (Q/E)']]],
+  ['telemetry', 'Telemetry panel (H)', [[true, 'On'], [false, 'Off']]],
   ['time', 'Time of day', [['night', 'Night'], ['sunset', 'Sunset'], ['sunrise', 'Sunrise'], ['auto', 'Cycle']]],
   ['weather', 'Weather', [['auto', 'Dynamic'], ['clear', 'Clear'], ['cloudy', 'Cloudy'], ['rain', 'Light rain'], ['heavy', 'Heavy rain'], ['nightrain', 'Night rain'], ['fog', 'Fog'], ['storm', 'Thunderstorm']]],
   ['rainLevel', 'Rain intensity', [['auto', 'Auto'], ['0.25', 'Low'], ['0.6', 'Medium'], ['1', 'High']]],
@@ -83,12 +87,20 @@ export function renderSettings(settings, change) {
     el('span', { textContent: 'City seed (same seed, same city)' }),
     el('div', { className: 'segmented' }, seed, el('button', { type: 'submit', textContent: 'Build' }),
       el('button', { type: 'button', textContent: 'Random', onclick: () => apply(Math.random().toString(36).slice(2, 8)) })));
-  $('settings-body').replaceChildren(seedRow, ...OPTIONS.map(([key, label, values]) => el('div', { className: 'setting' },
+  const now = setup(settings.mode, settings.custom);
+  const tuning = ADJUSTABLE.filter(([, , , modes]) => modes.includes(now.id)).map(([key, label, values]) => el('div', { className: 'setting' },
+    el('span', { textContent: `${MODES[now.id].label} setup · ${label}` }),
+    el('div', { className: 'segmented' }, ...values.map(([value, text]) => el('button', {
+      textContent: text, className: now[key] == value ? 'active' : '', // eslint-disable-line eqeqeq
+      onclick: () => { change('custom', { ...settings.custom, [now.id]: { ...settings.custom[now.id], [key]: value } }); renderSettings(settings, change); },
+    })))));
+  const rows = OPTIONS.map(([key, label, values]) => el('div', { className: 'setting' },
     el('span', { textContent: label }),
     el('div', { className: 'segmented' }, ...values.map(([value, text]) => el('button', {
-      textContent: text, className: settings[key] === value ? 'active' : '',
+      textContent: text, className: (key === 'telemetry' ? settings[key] ?? window.innerWidth >= 900 : settings[key]) === value ? 'active' : '',
       onclick: () => { change(key, value); renderSettings(settings, change); },
-    }))))));
+    })))));
+  $('settings-body').replaceChildren(seedRow, rows[0], ...tuning, ...rows.slice(1));
 }
 
 function renderUpgrades(settings, change) {

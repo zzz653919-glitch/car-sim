@@ -14,6 +14,14 @@ export function createInput(actions) {
     if (e.code === 'KeyM') actions.magnetic();
     if (e.code === 'KeyB') actions.boost();
     if (e.code === 'KeyR') actions.reverse();
+    if (e.code === 'KeyV') actions.mode();
+    if (e.code === 'KeyT') actions.aid('tc');
+    if (e.code === 'KeyY') actions.aid('abs');
+    if (e.code === 'KeyU') actions.aid('esc');
+    if (e.code === 'KeyG') actions.gearbox();
+    if (e.code === 'KeyE') actions.shift(1);
+    if (e.code === 'KeyQ') actions.shift(-1);
+    if (e.code === 'KeyH') actions.telemetry();
     if (e.code === 'Escape' || e.code === 'KeyP') actions.pause();
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));

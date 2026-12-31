@@ -1,6 +1,6 @@
 // Synthesised engine and wind noise (no audio files).
 export function createAudio() {
-  let ctx, engine, engine2, filter, gain, wind;
+  let ctx, engine, engine2, filter, gain, wind, turbo, turboGain, squeal;
   function init() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -17,7 +17,12 @@ export function createAudio() {
     const low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 700;
     wind = ctx.createGain(); wind.gain.value = 0;
     noise.connect(low).connect(wind).connect(ctx.destination);
-    engine.start(); engine2.start(); noise.start();
+    turbo = ctx.createOscillator(); turboGain = ctx.createGain(); turboGain.gain.value = 0;
+    turbo.connect(turboGain).connect(ctx.destination);
+    const band = ctx.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = 1150; band.Q.value = 7;
+    squeal = ctx.createGain(); squeal.gain.value = 0;
+    noise.connect(band).connect(squeal).connect(ctx.destination);
+    engine.start(); engine2.start(); noise.start(); turbo.start();
   }
   return {
     /** Rolling noise: later and quieter the farther the strike. */
@@ -37,7 +42,11 @@ export function createAudio() {
       engine.frequency.setTargetAtTime(hz, t, 0.04);
       engine2.frequency.setTargetAtTime(hz / 2, t, 0.04);
       filter.frequency.setTargetAtTime(250 + throttle * 900 + car.rpm * 0.12, t, 0.08);
-      gain.gain.setTargetAtTime(audible ? 0.035 + throttle * 0.04 : 0, t, 0.08);
+      gain.gain.setTargetAtTime(audible ? (0.035 + throttle * 0.04) * (car.shift > 0 ? 0.35 : 1) : 0, t, car.shift > 0 ? 0.015 : 0.08); // ignition cut while shifting
+      turbo.frequency.setTargetAtTime(1800 + car.turbo * 3800, t, 0.05);
+      turboGain.gain.setTargetAtTime(audible ? car.turbo * car.turbo * 0.007 : 0, t, 0.08);
+      const slide = car.v > 4 ? Math.max(0, ...car.wheels.map((w) => w.usage - 1.15)) : 0;
+      squeal.gain.setTargetAtTime(audible ? Math.min(0.25, slide * 0.12) : 0, t, 0.05);
       wind.gain.setTargetAtTime(audible ? Math.min(0.12, car.v * car.v * 0.000028) : 0, t, 0.15);
     },
   };

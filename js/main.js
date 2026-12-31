@@ -5,7 +5,9 @@ import { vehicleModel, wheelMesh, cockpitMesh, steeringWheelMesh } from './model
 import { TYPES, carMesh, alloyWheel, pickLod } from './fleet.js';
 import { activeWing, frontFlaps } from './hypercar.js';
 import * as U from './upgrades.js';
-import { createCar, stepCar, ackermann, toggleMagnetic } from './physics.js';
+import { createCar, stepCar, ackermann, toggleMagnetic, shiftGear } from './physics.js';
+import { MODES, ADJUSTABLE, setup } from './vehicle/modes.js';
+import { createTelemetry, telemetryShown } from './telemetry.js';
 import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
 import { createGlass } from './weather.js';
 import { DRONES, droneMesh, rotorMesh, createDrones, stepDrones, droneItems } from './drones.js';
@@ -82,6 +84,7 @@ const lampMesh = (color) => { const m = new Mesh(); m.box(0, 0.5, 0, 1, 1, 1, { 
 const units = Object.fromEntries(Object.entries(unitMeshes()).map(([k, m]) => [k, renderer.upload(m)]));
 
 const dashboard = new Dashboard($('cluster'));
+const telemetry = createTelemetry($('telemetry'));
 const audio = createAudio(), glass = createGlass();
 const droneModels = Object.fromEntries(Object.entries(DRONES).map(([k, d]) => [k, { body: renderer.upload(droneMesh(k)), rotor: renderer.upload(rotorMesh(d.rotor)) }]));
 let drones = createDrones(18, 40), spray = null;
@@ -112,15 +115,17 @@ const plan = () => city.unwarp(car.x, car.z);
 function playerState() {
   const [u, v] = plan(), j = city.jacobian(u, v), e = Math.sin(car.heading), n = Math.cos(car.heading);
   const du = e - j.xv * n, dv = n - j.vu * e, l = Math.hypot(du, dv);
-  return { u, v, y: car.y, du: du / l, dv: dv / l, speed: car.reverse ? -car.v : car.v };
+  return { u, v, y: car.y, du: du / l, dv: dv / l, speed: car.sim.vx };
 }
 const trafficCount = () => { const [u, v] = plan(); return Math.round(DENSITY[settings.traffic] * DISTRICT_TRAFFIC[city.district(Math.floor(u / B), Math.floor(v / B))]); };
 
+const view = { blend: null, gx: 0, gy: 0 };
 function placeCar() {
   car = createCar();
   [car.x, car.z] = city.warp(...START);
   car.heading = city.headingOf(0, 1);
   camHeading = car.heading;
+  view.blend = null;
 }
 function resetWorld(seed = Math.floor(Math.random() * 1e6)) {
   placeCar();
@@ -174,6 +179,7 @@ function change(key, value) {
   if (key === 'garage') fit();
   if (key === 'traffic') traffic = createTraffic(city, DENSITY[value], 5, playerState());
   if (key === 'headlights') lightsOverride = null;
+  if (['mode', 'manual'].includes(key)) syncControls();
   if (key === 'time' || key === 'weather') environment.snap();
   if (key === 'seed') rebuildCity();
 }
@@ -208,6 +214,30 @@ function toggleReverse() {
   car.reverse = !car.reverse;
   toast(car.reverse ? 'Reverse' : 'Drive');
 }
+function syncControls() {
+  $('mode-button').textContent = MODES[setup(settings.mode).id].label;
+  $('shift-up-button').hidden = $('shift-down-button').hidden = !settings.manual;
+}
+function nextMode() {
+  const ids = Object.keys(MODES);
+  change('mode', ids[(ids.indexOf(settings.mode) + 1) % ids.length]);
+  toast(`${MODES[settings.mode].label} mode`);
+}
+/** Cycle an assistance setting, where the current mode lets the driver choose it. */
+function cycleAid(key) {
+  const now = setup(settings.mode, settings.custom), [, label, values, modes] = ADJUSTABLE.find(([k]) => k === key);
+  if (!modes.includes(now.id)) return toast(`${label}: fixed in ${MODES[now.id].label} mode`);
+  const [value, text] = values[(values.findIndex(([v]) => v === now[key]) + 1) % values.length];
+  change('custom', { ...settings.custom, [now.id]: { ...settings.custom[now.id], [key]: value } });
+  toast(`${label}: ${text}`);
+}
+function toggleGearbox() { change('manual', !settings.manual); toast(settings.manual ? 'Manual gearbox · Q / E' : 'Automatic gearbox'); }
+function shift(direction) {
+  if (screen !== 'drive' || !settings.manual) return;
+  const why = shiftGear(car, direction).trim();
+  if (why) toast(why);
+}
+function toggleTelemetry() { change('telemetry', !telemetryShown(settings)); }
 const lightsOn = () => lightsOverride ?? (settings.headlights === 'on' || (settings.headlights === 'auto' && (sky.night > 0.3 || sky.rain > 0.2 || car.y < -1)));
 function toast(text) { $('toast').textContent = text; $('toast').hidden = false; toastTimer = 1.6; }
 
@@ -219,6 +249,11 @@ const input = createInput({
   lights: () => { lightsOverride = !lightsOn(); toast(`Headlights ${lightsOverride ? 'on' : 'off'}`); },
   reverse: toggleReverse,
   pause,
+  mode: nextMode,
+  aid: cycleAid,
+  gearbox: toggleGearbox,
+  shift,
+  telemetry: toggleTelemetry,
   back: () => { if (screen !== 'menu') show('menu'); },
 });
 
@@ -226,6 +261,11 @@ $('start').onclick = startDrive;
 $('pause-button').onclick = pause;
 $('camera-button').onclick = nextCamera;
 $('reverse-button').onclick = toggleReverse;
+$('mode-button').onclick = nextMode;
+$('data-button').onclick = toggleTelemetry;
+$('shift-up-button').onclick = () => shift(1);
+$('shift-down-button').onclick = () => shift(-1);
+syncControls();
 $('resume').onclick = () => show('drive');
 $('end-drive').onclick = endDrive;
 $('clear-history').onclick = () => confirmDialog('Clear all driving history? This cannot be undone.', () => { store.clear(); renderHistory(store); }, 'Clear history');
@@ -235,9 +275,11 @@ window.addEventListener('pagehide', saveDraft);
 
 function update(dt) {
   const controls = input.read();
-  controls.grip = 1 - 0.2 * (sky?.wet ?? 0); // longer braking on wet roads
-  controls.sensitivity = { low: 0.7, high: 1.3 }[settings.sensitivity] ?? 1;
-  controls.tune = { ...tune, grip: tune.grip - 1.4 * sky.wet, brake: tune.brake * (1 - 0.1 * sky.wet) }; // wet road
+  Object.assign(controls, {
+    mode: settings.mode, custom: settings.custom, manual: settings.manual, wet: sky.wet, rain: sky.rain, tune,
+    sensitivity: { low: 0.8, high: 1.2 }[settings.sensitivity] ?? 1,
+  });
+  car.manual = settings.manual;
   stepCar(car, controls, dt, settings.laneAssist, city);
   const me = playerState();
   stepTraffic(traffic, me, dt);
@@ -327,17 +369,17 @@ function scene(cam, origin) {
     }
     for (const [wx, wz, front] of m.wheels) {
       if (mine && parts.halo) items.push({ geo: parts.halo, energy, noShadow: true, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(clock * (2 + car.v * 0.5))) });
-      items.push({ geo: mine ? parts.wheel : m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX(wx < 0 ? state.spin : -state.spin)) });
+      items.push({ geo: mine ? parts.wheel : m.wheel, model: chain(base, translate(wx, m.wheelR, wz), rotY((front ? -turn[wx < 0 ? 0 : 1] : 0) + (wx < 0 ? Math.PI : 0)), rotX((wx < 0 ? 1 : -1) * (state.spins?.[(front ? 0 : 2) + (wx < 0 ? 0 : 1)] ?? state.spin))) });
     }
   };
 
   const driving = screen === 'drive' || screen === 'pause', on = lightsOn();
   const blink = clock * 1.6 % 1 < 0.55 ? 1 : 0;
   add('player', car.x, car.y, car.z, car.heading, Math.atan(car.slope), paint, {
-    heave: car.heave + car.lift || car.heave, energy: car.mag ? 2 + (car.accel > 0 ? car.accel * 0.25 : 0) + (car.regen > 1 ? 1.5 : 0) : 0.5, roll: car.roll, pitch: car.pitch, steer: car.steer, spin: car.wheelAngle,
+    heave: car.heave + car.lift || car.heave, energy: car.mag ? 2 + (car.accel > 0 ? car.accel * 0.25 : 0) + (car.regen > 1 ? 1.5 : 0) : 0.5, roll: car.roll, pitch: car.pitch, steer: car.steer, spin: car.wheelAngle, spins: car.wheels.map((w) => w.angle),
     signalL: car.indicator < 0 ? blink : 0, signalR: car.indicator > 0 ? blink : 0, reverse: car.reverse ? 1 : 0,
     head: on ? 3 : 0.12, tail: car.braking && screen === 'drive' ? 2.4 : car.reverse ? 1.2 : on ? 0.6 : 0.08,
-  }, driving && CAMERAS[settings.camera] === 'Cockpit');
+  }, driving && view.blend > 0.85);
 
   for (const t of traffic.cars) {
     const [x, z] = city.warp(t.u, t.v), shift = laneCenter(t.next ?? t.lane) - t.u, on = t.next !== undefined || Math.abs(shift) > 0.9 ? blink : 0;
@@ -371,24 +413,37 @@ function scene(cam, origin) {
 function camera(dt, origin) {
   const driving = screen === 'drive' || screen === 'pause';
   const aspect = window.innerWidth / window.innerHeight, portrait = aspect < 1;
-  let eye, target, fov = portrait ? 1.25 : 1.02, shift = 0;
-  const turn = Math.atan2(Math.sin(car.heading - camHeading), Math.cos(car.heading - camHeading));
+  let eye, target, up = [0, 1, 0], fov = portrait ? 1.25 : 1.02, shift = 0;
+  // the chase camera looks between where the nose points and where the car is actually going
+  const sim = car.sim, slide = sim.vx > 5 ? Math.atan2(sim.vy, sim.vx) : 0;
+  const turn = Math.atan2(Math.sin(car.heading + slide * 0.6 - camHeading), Math.cos(car.heading + slide * 0.6 - camHeading));
   camHeading += turn * (1 - Math.exp(-5 * dt));
   const cx = car.x - origin[0], cz = car.z - origin[1], y = car.y;
   if (driving) {
-    const cockpit = CAMERAS[settings.camera] === 'Cockpit';
-    const h = cockpit ? car.heading : camHeading, fx = Math.sin(h), fz = -Math.cos(h);
-    const at = (forward, side, up) => [cx + fx * forward - fz * side, y + up + car.slope * forward, cz + fz * forward + fx * side];
-    if (cockpit) {
-      eye = at(-0.12, -0.34, 1.34 + car.heave); target = at(30, -0.34, 1.0 + car.pitch * 20); shift = portrait ? 0.1 : 0.14; fov += 0.08;
-    } else {
-      eye = at(-7.2, 0, 2.7); target = at(7, 0, 1.0); shift = portrait ? 0.08 : 0.4;
-      // keep the camera out of walls when turning at corners
-      const road = city.constrain(...city.unwarp(eye[0] + origin[0], eye[2] + origin[1]), car.y, -2.6);
-      if (road.hit) { const [x, z] = city.warp(road.u, road.v); eye[0] = x - origin[0]; eye[2] = z - origin[1]; }
-    }
-    fov += Math.min(car.v / 66, 1) * 0.12;
+    const goal = CAMERAS[settings.camera] === 'Cockpit' ? 1 : 0;
+    view.blend = view.blend === null ? goal : damp(view.blend, goal, 7, dt);
+    view.gx = damp(view.gx, clamp(sim.ax / 9.81, -2.5, 2.5), 6, dt);
+    view.gy = damp(view.gy, clamp(sim.ay / 9.81, -2.5, 2.5), 6, dt);
+    const frame = (h) => {
+      const fx = Math.sin(h), fz = -Math.cos(h);
+      return (forward, side, high) => [cx + fx * forward - fz * side, y + high + car.slope * forward, cz + fz * forward + fx * side];
+    };
+    // cockpit: the head moves against the acceleration and looks into the corner
+    const inside = frame(car.heading), head = [-0.12 - view.gx * 0.035, -0.34 - view.gy * 0.028, 1.34 + car.heave];
+    const inEye = inside(...head), inTarget = inside(30, -0.34 + car.steer * 6, 1.0 + car.pitch * 20);
+    // chase: falls back under power, closes in under braking, rides the suspension
+    const chase = frame(camHeading), buzz = Math.sin(car.distance * 2.3) * Math.min(car.v / 90, 1) * 0.012;
+    const outEye = chase(-7.2 - view.gx * 0.35 - car.v * 0.006, -view.gy * 0.18, 2.7 + car.heave * 0.8 + buzz), outTarget = chase(7, 0, 1.0 + car.heave * 0.4);
+    const road = city.constrain(...city.unwarp(outEye[0] + origin[0], outEye[2] + origin[1]), car.y, -2.6); // stay out of walls
+    if (road.hit) { const [x, z] = city.warp(road.u, road.v); outEye[0] = x - origin[0]; outEye[2] = z - origin[1]; }
+    const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * view.blend);
+    eye = mix(outEye, inEye); target = mix(outTarget, inTarget);
+    const roll = car.roll * (0.35 + 0.65 * view.blend);
+    up = [-Math.sin(roll) * Math.cos(car.heading), Math.cos(roll), -Math.sin(roll) * Math.sin(car.heading)];
+    shift = portrait ? 0.08 + 0.02 * view.blend : 0.4 - 0.26 * view.blend;
+    fov += 0.08 * view.blend + Math.min(car.v / 66, 1) * 0.12;
   } else {
+    view.blend = null;
     if (screen !== 'garage' || spin) orbit += dt * 0.14;
     const d = screen === 'garage' ? 6.8 * zoom : 8.4;
     eye = [cx + Math.sin(orbit) * d, y + (screen === 'garage' ? 1.9 : 2.2), cz + Math.cos(orbit) * d];
@@ -400,7 +455,7 @@ function camera(dt, origin) {
   }
   const projection = perspective(fov, aspect, 0.2, 1500);
   projection[9] = -shift;
-  const viewProj = mul(projection, lookAt(eye, target));
+  const viewProj = mul(projection, lookAt(eye, target, up));
   return { eye, viewProj, mirrorViewProj: chain(viewProj, translate(0, 2 * y, 0), scale(1, -1, 1)) };
 }
 
@@ -455,7 +510,7 @@ function frame(now) {
     $('hud-record').textContent = `${formatDistance(Math.max(best.longest, car.distance))} · ${Math.round(Math.max(best.maxSpeed, car.maxSpeed * 3.6))} km/h`;
     $('hud-session').textContent = best.count + 1;
   }
-  if (!$('hud').hidden) magPanel();
+  if (!$('hud').hidden) { magPanel(); telemetry(car, settings, dt); }
   audio.update(car, controls.throttle, screen === 'drive' && settings.sound);
   frames++; fpsTime += dt;
   if (fpsTime >= 1) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }

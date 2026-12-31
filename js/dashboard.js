@@ -110,8 +110,14 @@ export class Dashboard {
     g.fillStyle = '#fff'; g.font = `700 38px ${FONT}`;
     g.fillText(String(Math.round(kmh)), 380, 209);
     g.fillStyle = '#7fd4ff'; g.font = `700 14px ${FONT}`;
-    const gear = car.reverse ? 'R' : car.v < 0.1 ? 'N' : `D${car.gear}`;
+    const gear = car.reverse ? 'R' : car.manual ? `M${car.gear}` : car.v < 0.1 ? 'N' : `D${car.gear}`;
     g.fillText(gear, 380, 238);
+    // warning lamps: lit while the system is working
+    g.font = `700 10px ${FONT}`;
+    for (const [name, active, x] of [['TC', car.tcActive, 345], ['ABS', car.absActive, 380], ['ESC', car.escActive, 415]]) {
+      g.fillStyle = active ? '#ffb020' : '#343c48';
+      g.fillText(name, x, 252);
+    }
     g.fillStyle = '#aab4c2'; g.font = `600 12px ${FONT}`;
     g.fillText(`TRIP ${formatDistance(car.distance)}`, 380, 276);
     g.fillStyle = '#7fd4ff'; g.font = `700 20px ${FONT}`;
