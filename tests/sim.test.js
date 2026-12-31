@@ -77,7 +77,7 @@ test('steering: progressive, returns to centre, calmer at speed, Ackermann', () 
     run(slow, { throttle: 0.2, steer: s }, 1);
     const fast = run(Object.assign(createCar(), { v: 50 }), { throttle: 0.5, steer: s }, 1);
     assert.ok(Math.sign(slow.steer) === s && Math.abs(fast.steer) < Math.abs(slow.steer) / 4);
-    assert.ok(Math.abs(fast.latAccel) <= 13.1 && fast.indicator === s);
+    assert.ok(Math.abs(fast.latAccel) <= 26 && fast.indicator === s); // tyres plus downforce
     run(fast, {}, 3);
     assert.ok(Math.abs(fast.steer) < 0.002 && fast.indicator === 0);
   }

@@ -12,6 +12,20 @@ Run `npx vercel` in this folder, or import the Git repository (framework "Other"
 
 ## Controls
 W/S accelerate, brake · A/D steer · Space handbrake · R reverse (when stopped) · C third person / cockpit · L headlights · Esc/P pause.
+V driving mode · G automatic/manual · Q/E shift · T traction control · Y ABS · U stability control · H telemetry panel · M magnetic · B boost.
+
+## Vehicle physics
+`js/physics.js` runs at 480 Hz inside the 120 Hz game step. Each wheel has its own load, slip ratio, slip angle, temperature, wear, brake temperature and road grip.
+
+- `js/vehicle/tire.js` combined-slip tyre, load sensitivity, heat and wear
+- `js/vehicle/suspension.js` springs, dampers, anti-roll bars, weight transfer
+- `js/vehicle/aero.js` front/rear downforce, ground effect, drag, active wing and airbrake
+- `js/vehicle/drivetrain.js` turbo engine, 6 gears, AWD with limited-slip differentials
+- `js/vehicle/brakes.js` pressure, balance, disc heat, fade, ABS
+- `js/vehicle/surface.js` dry, wet, heavy rain, puddles, aquaplaning
+- `js/vehicle/modes.js` Road, Sport, Track and Expert parameters
+
+It is a game-scale model, not a validated reproduction of a real car. The road is flat, tyres have no vertical flex, and on-screen body roll and pitch are drawn 1.6 times larger than computed.
 
 ## How the road works
 Six lanes, one direction, no junctions. 160 m segments are built ahead and removed behind.

@@ -22,14 +22,14 @@
     <button data-go="stats">Statistics</button>
     <button data-go="settings">Settings</button>
   </nav>
-  <small class="keys">W/S accelerate, brake · A/D steer · Space handbrake · R reverse · C camera · L lights · Esc pause</small>
+  <small class="keys">W/S accelerate, brake · A/D steer · Space handbrake · R reverse · C camera · L lights · V mode · G gearbox · Q/E shift · T TC · Y ABS · U ESC · H data · Esc pause</small>
   <small id="seed-label" class="seed"></small>
 </section>
 
 <section data-screen="garage" class="garage" hidden>
   <div class="garage-panel">
     <h2>Garage</h2>
-    <p>6-speed automatic</p>
+    <p>6-speed · automatic or manual · AWD</p>
     <p id="paint-name"></p>
     <div id="swatches"></div>
     <button data-go="menu">Back</button>
@@ -72,9 +72,17 @@
     <aside id="mag"><b id="mag-title">MAGNETIC MODE: OFF</b><div class="track"><i id="mag-bar"></i></div><pre id="mag-info"></pre><button id="mag-button" type="button">M · Toggle</button></aside>
   </div>
   <div class="hud-buttons">
+    <button id="shift-down-button" aria-label="Shift down" hidden>▼</button>
+    <button id="shift-up-button" aria-label="Shift up" hidden>▲</button>
+    <button id="mode-button" aria-label="Change driving mode">Road</button>
+    <button id="data-button" aria-label="Toggle telemetry">Data</button>
     <button id="reverse-button" aria-label="Toggle reverse">R</button>
     <button id="camera-button" aria-label="Change camera">Camera</button>
     <button id="pause-button" aria-label="Pause">Pause</button>
+  </div>
+  <div id="telemetry" aria-label="Vehicle telemetry">
+    <dl></dl>
+    <table><thead><tr><th></th><th>FL</th><th>FR</th><th>RL</th><th>RR</th></tr></thead><tbody></tbody></table>
   </div>
   <div id="toast" hidden></div>
   <canvas id="cluster" aria-label="Instrument cluster"></canvas>

@@ -61,6 +61,10 @@ vec3 ggx(vec3 N, vec3 V, vec3 L, float r, vec3 F0){
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+// the same function as js/vehicle/surface.js, so visible puddles are the ones the tyres hit
+float phash(vec2 p){ vec3 a = fract(vec3(p.xyx) * 0.1031); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
+float pnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(phash(i),phash(i+vec2(1,0)),f.x), mix(phash(i+vec2(0,1)),phash(i+vec2(1,1)),f.x), f.y); }
 float shadow(float ndl){
   if (uShadowOn < 0.5) return 1.0;
   vec3 p = vShadow.xyz / vShadow.w * 0.5 + 0.5;
@@ -175,7 +179,7 @@ void main(){
   float puddle = 0.0;
   if (kind==5 || kind==15) { // irregular puddles fixed to the road, growing with the weather
     vec2 q = vPos.xz + uOrigin;
-    float n = noise(q*0.11)*0.6 + noise(q*0.37+7.0)*0.28 + noise(q*1.3)*0.12, t = mix(0.76, 0.45, uWet);
+    float n = pnoise(q*0.11)*0.6 + pnoise(q*0.37+7.0)*0.28 + pnoise(q*1.3)*0.12, t = mix(0.76, 0.45, uWet);
     puddle = smoothstep(t, t+0.05, n) * smoothstep(0.12, 0.45, uWet);
     rough = mix(mix(rough, 0.3, uWet), 0.03, puddle);
     base *= 1.0 - 0.6*uWet - 0.2*puddle;
