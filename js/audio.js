@@ -25,6 +25,20 @@ export function createAudio() {
     engine.start(); engine2.start(); noise.start(); turbo.start();
   }
   return {
+    /** Bang, body thump and, for a hard hit, ringing metal. strength: 0..1 */
+    crash(strength) {
+      if (!ctx) return;
+      const t = ctx.currentTime, play = (node, peak, length) => {
+        const level = ctx.createGain();
+        level.gain.setValueAtTime(peak, t); level.gain.exponentialRampToValueAtTime(0.001, t + length);
+        node.connect(level).connect(ctx.destination); node.start(t); node.stop(t + length);
+      };
+      const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.6), ctx.sampleRate), data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp((-7 * i) / data.length);
+      const bang = ctx.createBufferSource(); bang.buffer = buffer; play(bang, 0.15 + strength * 0.55, 0.6);
+      const thump = ctx.createOscillator(); thump.frequency.setValueAtTime(110, t); thump.frequency.exponentialRampToValueAtTime(38, t + 0.25); play(thump, 0.2 + strength * 0.5, 0.35);
+      if (strength > 0.4) for (const f of [620, 987, 1480]) { const ring = ctx.createOscillator(); ring.type = 'triangle'; ring.frequency.value = f; play(ring, 0.05 * strength, 0.7); }
+    },
     /** Rolling noise: later and quieter the farther the strike. */
     thunder(distance) {
       if (!ctx) return;

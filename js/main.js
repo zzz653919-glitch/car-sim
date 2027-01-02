@@ -9,6 +9,7 @@ import { createCar, stepCar, ackermann, toggleMagnetic, shiftGear } from './phys
 import { MODES, ADJUSTABLE, setup } from './vehicle/modes.js';
 import { createTelemetry, telemetryShown } from './telemetry.js';
 import { createTraffic, stepTraffic, resolveContact } from './traffic.js';
+import { createImpact } from './impact.js';
 import { createGlass } from './weather.js';
 import { DRONES, droneMesh, rotorMesh, createDrones, stepDrones, droneItems } from './drones.js';
 import { createEnvironment, WEATHERS } from './environment.js';
@@ -92,15 +93,21 @@ const bolt = (() => { const m = new Mesh(), r = [0, 3, -2, 4, 1, -3, 0, 2]; r.fo
 let boltSide = 0;
 
 /** Water thrown up behind the wheels of every nearby car on a wet road. */
+const impact = createImpact();
+let impactBatches = [];
+const flashEl = document.createElement('div');
+flashEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center, transparent 35%, rgba(255,60,30,.85));';
+document.body?.append(flashEl);
+
 function waterSpray(cars, origin) {
   const data = [];
   if (sky.wet > 0.35) for (const c of cars) {
     if (c.speed < 8) continue;
-    for (let i = 0; i < 40; i++) {
-      const age = (clock * 2.2 + i * 0.137) % 1, side = i % 2 ? 0.85 : -0.85, size = 0.025 + age * 0.05;
-      data.push(size, 0, 0, 0, size, 0, 0, 0, size * 3, c.x + side * (1 + age * 0.5) - origin[0] + Math.sin(i * 7.3) * age * 0.4,
+    for (let i = 0; i < 18; i++) {
+      const age = (clock * 2.2 + i * 0.137) % 1, side = i % 2 ? 0.85 : -0.85, size = 0.12 + age * 0.45;
+      data.push(size, 0, 0, 0, size * 0.6, 0, 0, 0, size * 0.1, c.x + side * (1 + age * 0.5) - origin[0] + Math.sin(i * 7.3) * age * 0.4,
         0.1 + Math.sin(age * 3.1) * (0.2 + (i % 5) * 0.09) * Math.min(1, c.speed / 40), c.z + 1.6 + age * Math.min(9, c.speed * 0.14) - origin[1],
-        0.25, 0.32, 0.45, 0.25, 0.32, 0.45, K.HOLO, i / 40);
+        0.09, 0.11, 0.16, 0, 0, 0, K.SMOKE, i / 40);
     }
   }
   return data.length ? renderer.batch(units.box, new Float32Array(data)) : null;
@@ -192,6 +199,7 @@ function startDrive() {
   resetWorld();
   stream(true);
   const start = Date.now();
+  impact.reset();
   best = summarize(store.list());
   session = { start, id: makeRecord({ start, end: start, distance: 0, maxSpeed: 0, duration: 0 }).id };
   show('drive');
@@ -286,11 +294,22 @@ function update(dt) {
   hitCooldown -= dt;
   const before = [me.u, me.v];
   const contact = resolveContact(traffic, me);
+  const velocity = [Math.sin(car.heading) * car.v, -Math.cos(car.heading) * car.v];
+  if (car.scraping && car.v > 5) { const side = Math.sign(car.x) || 1; impact.scrape([car.x + side * 1.05, 0.5, car.z], velocity); }
   if (contact) {
+    const other = contact.car, closing = Math.abs(car.v - other.speed / (contact.side ? 1 : 0.6));
+    const at = [(car.x + other.u) / 2, 0.65, (car.z - other.v) / 2];
+    if (clock - (other.hitAt ?? -9) > 0.6) {
+      other.hitAt = clock;
+      const strength = impact.burst(at, velocity, closing + (contact.side ? 3 : 0));
+      other.rollV = (other.rollV ?? 0) + (Math.sign(other.u - me.u) || 1) * strength * 0.8; // the struck car rocks
+      other.pitchV = (other.pitchV ?? 0) + strength * 0.5;
+      if (settings.sound) audio.crash(strength);
+      if (closing > 2.5) toast(`Collision · ${Math.round(closing * 3.6)} km/h · damage ${impact.damage}%`);
+    } else if (contact.side && car.v > 8) impact.scrape(at, velocity);
     const road = city.constrain(me.u, me.v, car.y, 1.05);
     [car.x, car.z] = city.warp(road.u, road.v);
     car.v *= contact.side ? 0.998 : Math.hypot(me.u - before[0], me.v - before[1]) > 0.1 ? 0.8 : 0.97; // a side brush barely slows you
-    if (hitCooldown <= 0) { toast('Collision'); hitCooldown = 2; }
   }
   return controls;
 }
@@ -407,6 +426,15 @@ function scene(cam, origin) {
   const wetCars = traffic.cars.filter((t) => Math.abs(-t.v - car.z) < 45).slice(0, 6).map((t) => ({ x: t.u, z: -t.v, speed: t.speed }));
   spray = waterSpray([{ x: car.x, z: car.z, speed: car.v }, ...wetCars], origin);
   if (spray) batches.push({ batch: spray, offset: [0, 0, 0], transparent: true, shadow: false, mirror: false });
+  for (const b of impactBatches) renderer.release(b);
+  impactBatches = [];
+  const debris = impact.instances(origin);
+  for (const [data, transparent] of [[debris.solid, false], [debris.soft, true]]) {
+    if (!data.length) continue;
+    const batch = renderer.batch(units.box, new Float32Array(data));
+    impactBatches.push(batch);
+    batches.push({ batch, offset: [0, 0, 0], transparent, shadow: false, mirror: !transparent });
+  }
   return { items, batches, lights };
 }
 
@@ -438,6 +466,8 @@ function camera(dt, origin) {
     if (road.hit) { const [x, z] = city.warp(road.u, road.v); outEye[0] = x - origin[0]; outEye[2] = z - origin[1]; }
     const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * view.blend);
     eye = mix(outEye, inEye); target = mix(outTarget, inTarget);
+    const jolt = impact.offset();
+    eye = eye.map((v, i) => v + jolt[i]); target = target.map((v, i) => v + jolt[i] * 0.4);
     const roll = car.roll * (0.35 + 0.65 * view.blend);
     up = [-Math.sin(roll) * Math.cos(car.heading), Math.cos(roll), -Math.sin(roll) * Math.sin(car.heading)];
     shift = portrait ? 0.08 + 0.02 * view.blend : 0.4 - 0.26 * view.blend;
@@ -475,6 +505,8 @@ function frame(now) {
   if (screen !== 'pause') {
     clock += dt; sky = environment.update(settings, dt);
     stepDrones(drones, -car.z, dt);
+    impact.step(dt, car);
+    flashEl.style.opacity = String(screen === 'drive' ? impact.flash : 0);
     for (const strike of environment.takeStrikes()) { boltSide = strike.side; if (settings.sound) audio.thunder(strike.distance); }
     glass(sky.rain, screen === 'drive' && CAMERAS[settings.camera] === 'Cockpit', dt);
   }
